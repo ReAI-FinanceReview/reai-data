@@ -1051,6 +1051,10 @@ class PlayContractConfig:
     def set_check(self, **values: Any) -> None:
         """Update ``playstore.contract_check`` with ``values`` and rewrite the file."""
         self.check.update(values)
+        self.write()
+
+    def write(self) -> None:
+        """Rewrite the file from ``config``, after a test changed it directly."""
         Path(self.path).write_text(yaml.safe_dump(self.config, allow_unicode=True), encoding='utf-8')
 
 

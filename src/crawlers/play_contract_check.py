@@ -23,6 +23,7 @@ PlayReviewsError를 올리지만, 선택 필드(본문, 작성자 이름, 공감
 필드 이름뿐이다. 입구는 scripts/check_play_contract.py이고 DAG에는 들어 있지 않다.
 """
 
+import math
 import time
 from collections import Counter
 from dataclasses import dataclass, field
@@ -73,29 +74,68 @@ class ContractCheckSettings:
     client: PlayReviewsSettings
 
 
-def contract_check_settings(config: Dict[str, Any]) -> ContractCheckSettings:
-    """Check settings from a parsed crawler_config.yml.
+_CHECK_KEY = 'playstore.contract_check'
 
-    A missing key raises ``KeyError``. An empty app list, or a ``min_filled_ratio`` field the client
-    does not read, raises ``ValueError``: either would make the check pass without checking.
+
+def _is_number(value: Any) -> bool:
+    """A finite int or float; a bool is not a number here."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _mapping(value: Any, name: str) -> Dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ValueError(f'{name} is {type(value).__name__}, expected a mapping')
+    return value
+
+
+def contract_check_settings(config: Dict[str, Any]) -> ContractCheckSettings:
+    """Check settings from a parsed crawler_config.yml, all validated before any request.
+
+    A missing key raises ``KeyError``. A value the check cannot use raises ``ValueError``: a block
+    of the wrong type (null included, from the YAML root down) or an app id that is not a string,
+    an empty app list, a reply app that is not in ``apps``, an empty ``min_filled_ratio`` or one
+    naming a field the client does not read, a ratio that is not a number from 0 to 1, a
+    ``page_size`` that is not a positive int, a ``reply_min_age_days`` that is not a number of at
+    least 0. Several of them would otherwise make the check pass without checking, or fail only
+    after the live request.
     """
-    check = config['playstore']['contract_check']
-    apps = tuple(check['apps'])
-    min_filled_ratio = dict(check['min_filled_ratio'])
-    unknown = sorted(set(min_filled_ratio) - set(OPTIONAL_FIELD_TYPES))
+    playstore = _mapping(_mapping(config, 'the config')['playstore'], 'playstore')
+    check = _mapping(playstore['contract_check'], _CHECK_KEY)
+    apps, reply_apps = check['apps'], check['reply_apps']
+    min_filled_ratio = _mapping(check['min_filled_ratio'], f'{_CHECK_KEY}.min_filled_ratio')
+    for key, value in (('apps', apps), ('reply_apps', reply_apps)):
+        if not isinstance(value, list) or not all(isinstance(app, str) for app in value):
+            raise ValueError(f'{_CHECK_KEY}.{key} is {value!r}, expected a list of app ids')
     if not apps:
-        raise ValueError('playstore.contract_check.apps is empty')
+        raise ValueError(f'{_CHECK_KEY}.apps is empty')
+    not_checked = sorted(set(reply_apps) - set(apps))
+    if not_checked:
+        raise ValueError(f'{_CHECK_KEY}.reply_apps names apps that are not in apps: {not_checked}')
+    if not min_filled_ratio:
+        raise ValueError(f'{_CHECK_KEY}.min_filled_ratio is empty')
+    unknown = sorted(set(min_filled_ratio) - set(OPTIONAL_FIELD_TYPES))
     if unknown:
+        raise ValueError(f'{_CHECK_KEY}.min_filled_ratio names fields the client does not read: {unknown}')
+    ratios = {f'min_filled_ratio.{name}': value for name, value in min_filled_ratio.items()}
+    ratios['min_reply_ratio'] = check['min_reply_ratio']
+    for key, value in ratios.items():
+        if not (_is_number(value) and 0 <= value <= 1):
+            raise ValueError(f'{_CHECK_KEY}.{key} is {value!r}, expected a number from 0 to 1')
+    page_size = check['page_size']
+    if not (isinstance(page_size, int) and not isinstance(page_size, bool) and page_size > 0):
+        raise ValueError(f'{_CHECK_KEY}.page_size is {page_size!r}, expected a positive int')
+    reply_min_age_days = check['reply_min_age_days']
+    if not (_is_number(reply_min_age_days) and reply_min_age_days >= 0):
         raise ValueError(
-            f'playstore.contract_check.min_filled_ratio names fields the client does not read: {unknown}'
+            f'{_CHECK_KEY}.reply_min_age_days is {reply_min_age_days!r}, expected a number of at least 0'
         )
     return ContractCheckSettings(
-        apps=apps,
-        page_size=check['page_size'],
-        min_filled_ratio=min_filled_ratio,
-        reply_apps=frozenset(check['reply_apps']),
-        min_reply_ratio=check['min_reply_ratio'],
-        reply_min_age_days=check['reply_min_age_days'],
+        apps=tuple(apps),
+        page_size=page_size,
+        min_filled_ratio=dict(min_filled_ratio),
+        reply_apps=frozenset(reply_apps),
+        min_reply_ratio=ratios['min_reply_ratio'],
+        reply_min_age_days=reply_min_age_days,
         delay_seconds=config['global']['delay_between_requests'],
         client=play_reviews_settings(config),
     )

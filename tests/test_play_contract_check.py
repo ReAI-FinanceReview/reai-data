@@ -62,6 +62,10 @@ def _page(play_review_item, replied=REVIEWS, **fields):
 
 
 def _settings(play_contract_config, **check):
+    """Settings after ``check`` replaced keys of playstore.contract_check. Test apps replace the
+    catalog apps, so the catalog's reply apps go too unless ``reply_apps`` is given."""
+    if 'apps' in check:
+        check.setdefault('reply_apps', [])
     play_contract_config.set_check(**check)
     return contract_check_settings(play_contract_config.config)
 
@@ -389,10 +393,72 @@ def test_a_missing_check_key_raises_key_error(play_contract_config, key):
         contract_check_settings(play_contract_config.config)
 
 
+def _ratios(**values):
+    return {**CHECK['min_filled_ratio'], **values}
+
+
 @pytest.mark.parametrize('check, match', [
-    ({'apps': []}, 'apps is empty'),
-    ({'min_filled_ratio': {'contnet': 0.95}}, r"fields the client does not read: \['contnet'\]"),
+    pytest.param({'apps': None}, r'apps is None, expected a list of app ids', id='apps_null'),
+    pytest.param({'apps': APP}, r'apps is .*, expected a list of app ids', id='apps_not_a_list'),
+    pytest.param({'apps': [7]}, r'apps is \[7\], expected a list of app ids', id='app_id_not_a_string'),
+    pytest.param({'apps': []}, 'apps is empty', id='apps_empty'),
+    pytest.param({'reply_apps': None}, r'reply_apps is None, expected a list of app ids', id='reply_apps_null'),
+    pytest.param(
+        {'apps': [APP], 'reply_apps': [REPLY_APP]}, rf"reply_apps names apps that are not in apps: \['{REPLY_APP}'\]",
+        id='reply_app_not_in_apps',
+    ),
+    pytest.param({'min_filled_ratio': None}, 'min_filled_ratio is NoneType, expected a mapping', id='ratios_null'),
+    pytest.param({'min_filled_ratio': {}}, 'min_filled_ratio is empty', id='ratios_empty'),
+    pytest.param(
+        {'min_filled_ratio': {'contnet': 0.95}}, r"fields the client does not read: \['contnet'\]", id='unknown_field'
+    ),
+    pytest.param(
+        {'min_filled_ratio': _ratios(content=1.5)}, r'content is 1.5, expected a number from 0 to 1',
+        id='ratio_above_1',
+    ),
+    pytest.param({'min_filled_ratio': _ratios(content=-0.1)}, r'content is -0.1, expected', id='ratio_below_0'),
+    pytest.param({'min_filled_ratio': _ratios(content='0.95')}, r"content is '0.95', expected", id='ratio_text'),
+    pytest.param({'min_filled_ratio': _ratios(content=True)}, r'content is True, expected', id='ratio_bool'),
+    pytest.param({'min_filled_ratio': _ratios(content=float('nan'))}, r'content is nan, expected', id='ratio_nan'),
+    pytest.param(
+        {'min_reply_ratio': 2}, r'min_reply_ratio is 2, expected a number from 0 to 1', id='reply_ratio_above_1'
+    ),
+    pytest.param({'min_reply_ratio': None}, r'min_reply_ratio is None, expected', id='reply_ratio_null'),
+    pytest.param({'page_size': 0}, r'page_size is 0, expected a positive int', id='page_size_zero'),
+    pytest.param({'page_size': -5}, r'page_size is -5, expected', id='page_size_negative'),
+    pytest.param({'page_size': '100'}, r"page_size is '100', expected", id='page_size_text'),
+    pytest.param({'page_size': True}, r'page_size is True, expected', id='page_size_bool'),
+    pytest.param({'page_size': 2.5}, r'page_size is 2.5, expected', id='page_size_float'),
+    pytest.param(
+        {'reply_min_age_days': -1}, r'reply_min_age_days is -1, expected a number of at least 0', id='age_negative'
+    ),
+    pytest.param({'reply_min_age_days': '7'}, r"reply_min_age_days is '7', expected", id='age_text'),
+    pytest.param({'reply_min_age_days': True}, r'reply_min_age_days is True, expected', id='age_bool'),
+    pytest.param({'reply_min_age_days': float('inf')}, r'reply_min_age_days is inf, expected', id='age_infinite'),
 ])
-def test_a_check_that_would_check_nothing_raises_value_error(play_contract_config, check, match):
+def test_a_value_the_check_cannot_use_raises_value_error(play_contract_config, check, match):
+    """Raised before any request, so the script exits 2 instead of 1 or a silent pass."""
     with pytest.raises(ValueError, match=match):
         _settings(play_contract_config, **check)
+
+
+@pytest.mark.parametrize('config, match', [
+    pytest.param(None, 'the config is NoneType, expected a mapping', id='empty_file'),
+    pytest.param({'playstore': None}, 'playstore is NoneType, expected a mapping', id='playstore_null'),
+    pytest.param(
+        {'playstore': {'contract_check': None}}, 'contract_check is NoneType, expected a mapping', id='check_null'
+    ),
+])
+def test_a_block_that_is_not_a_mapping_raises_value_error(config, match):
+    with pytest.raises(ValueError, match=match):
+        contract_check_settings(config)
+
+
+@pytest.mark.parametrize('check', [
+    pytest.param({'min_filled_ratio': _ratios(content=0, userName=1)}, id='ratios_at_the_bounds'),
+    pytest.param({'min_reply_ratio': 0.0, 'reply_min_age_days': 0}, id='reply_values_at_zero'),
+    pytest.param({'page_size': 1}, id='page_size_one'),
+])
+def test_values_at_the_edge_of_their_range_are_accepted(play_contract_config, check):
+    settings = _settings(play_contract_config, **check)
+    assert settings.page_size == play_contract_config.check['page_size']

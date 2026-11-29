@@ -81,7 +81,7 @@ def test_exit_0_when_every_app_keeps_the_contract(
 def test_exit_1_when_an_optional_field_moved(
     cli, play_contract_config, play_reviews_server, play_review_item, capsys
 ):
-    play_contract_config.set_check(apps=[APP])
+    play_contract_config.set_check(apps=[APP], reply_apps=[])
     items = _items(play_review_item)
     for item in items:
         item[3], item[4] = item[4], None  # the review text moves one position to the left
@@ -94,7 +94,7 @@ def test_exit_1_when_an_optional_field_moved(
 
 
 def test_exit_3_when_no_answer_could_be_read(cli, play_contract_config, play_reviews_server, capsys):
-    play_contract_config.set_check(apps=[APP])
+    play_contract_config.set_check(apps=[APP], reply_apps=[])
     play_reviews_server.push(APP, *[PlayAnswer(status=503)] * ATTEMPTS)
 
     assert cli.main(["--config", play_contract_config.path]) == cli.EXIT_INCONCLUSIVE == 3
@@ -104,7 +104,7 @@ def test_exit_3_when_no_answer_could_be_read(cli, play_contract_config, play_rev
 
 
 def test_exit_1_wins_over_3(cli, play_contract_config, play_reviews_server, capsys):
-    play_contract_config.set_check(apps=[APP, OTHER_APP])
+    play_contract_config.set_check(apps=[APP, OTHER_APP], reply_apps=[])
     play_reviews_server.push(APP, *[PlayAnswer(status=500)] * ATTEMPTS)  # no verdict
     play_reviews_server.push(OTHER_APP, PlayAnswer(status=404))  # drift
 
@@ -115,11 +115,11 @@ def test_exit_1_wins_over_3(cli, play_contract_config, play_reviews_server, caps
 
 def test_exit_1_when_the_reviews_url_cannot_be_used(cli, play_contract_config, play_reviews_server, capsys):
     """A URL typo fails the same way on every run, so it is not exit 3 ("run again later")."""
-    play_contract_config.set_check(apps=[APP])
+    play_contract_config.set_check(apps=[APP], reply_apps=[])
     play_contract_config.config["playstore"]["reviews_url"] = play_reviews_server.url_template.replace(
         "http://", "unsupported://", 1
     )
-    play_contract_config.set_check()
+    play_contract_config.write()
 
     assert cli.main(["--config", play_contract_config.path]) == cli.EXIT_DRIFT
     [app] = _printed_report(capsys)["apps"]
@@ -142,9 +142,9 @@ def test_received_bytes_of_a_transport_failure_reach_neither_output_nor_logs(
 ):
     caplog.set_level(logging.DEBUG)
     raw_answer_server.answer = answer.encode()
-    play_contract_config.set_check(apps=[APP])
+    play_contract_config.set_check(apps=[APP], reply_apps=[])
     play_contract_config.config["playstore"]["reviews_url"] = raw_answer_server.url_template
-    play_contract_config.set_check()
+    play_contract_config.write()
 
     assert cli.main(["--config", play_contract_config.path]) == cli.EXIT_INCONCLUSIVE
     captured = capsys.readouterr()
@@ -162,19 +162,41 @@ def test_exit_2_for_a_bad_argument(cli, play_reviews_server):
 
 
 @pytest.mark.parametrize("break_config", [
-    pytest.param(lambda check: check.pop("min_filled_ratio"), id="missing_key"),
-    pytest.param(lambda check: check.update(apps=[]), id="no_apps"),
+    pytest.param(lambda play: play["contract_check"].pop("min_filled_ratio"), id="missing_key"),
+    pytest.param(lambda play: play["contract_check"].update(apps=[]), id="no_apps"),
+    pytest.param(lambda play: play.update(contract_check=None), id="null_block"),
+    pytest.param(lambda play: play["contract_check"].update(apps=None), id="null_apps"),
+    pytest.param(
+        lambda play: play["contract_check"].update(reply_apps=["com.example.typo"]), id="reply_app_not_in_apps"
+    ),
+    pytest.param(lambda play: play["contract_check"].update(min_reply_ratio="0.3"), id="ratio_text"),
 ])
 def test_exit_2_when_the_config_cannot_drive_the_check(
     cli, play_contract_config, play_reviews_server, capsys, break_config
 ):
-    break_config(play_contract_config.check)
-    play_contract_config.set_check()
+    break_config(play_contract_config.config["playstore"])
+    play_contract_config.write()
 
     with pytest.raises(SystemExit) as exited:
         cli.main(["--config", play_contract_config.path])
     assert exited.value.code == cli.EXIT_USAGE
     assert "계약 점검 설정을 쓸 수 없다" in capsys.readouterr().err
+    assert play_reviews_server.requests == []
+
+
+@pytest.mark.parametrize("write_config, error", [
+    pytest.param(None, "FileNotFoundError", id="missing_file"),
+    pytest.param("playstore: [unclosed\n", "ParserError", id="yaml_error"),
+])
+def test_exit_2_when_the_config_file_cannot_be_read(cli, tmp_path, play_reviews_server, capsys, write_config, error):
+    path = tmp_path / "crawler_config.yml"
+    if write_config is not None:
+        path.write_text(write_config, encoding="utf-8")
+
+    with pytest.raises(SystemExit) as exited:
+        cli.main(["--config", str(path)])
+    assert exited.value.code == cli.EXIT_USAGE
+    assert error in capsys.readouterr().err
     assert play_reviews_server.requests == []
 
 
@@ -196,7 +218,7 @@ def test_output_and_logs_carry_no_review_text_user_name_or_body(
     cli, play_contract_config, play_reviews_server, play_review_item, capsys, caplog, scenario
 ):
     caplog.set_level(logging.INFO)
-    play_contract_config.set_check(apps=[APP])
+    play_contract_config.set_check(apps=[APP], reply_apps=[])
     raw_bodies = {"no_prefix": _no_prefix_body, "inline_payload": _inline_payload_body}
     if scenario in raw_bodies:
         body = raw_bodies[scenario](play_review_item)

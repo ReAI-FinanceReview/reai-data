@@ -14,6 +14,8 @@ import json
 import sys
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 
@@ -37,7 +39,8 @@ exit codes:
   {EXIT_OK}  모든 앱의 첫 쪽이 계약대로다
   {EXIT_DRIFT}  계약이 어긋난 앱이 있다 (failures 칸). {EXIT_INCONCLUSIVE} 보다 우선한다.
      예상하지 못한 예외도 traceback 과 함께 {EXIT_DRIFT} 로 끝나며, 그때는 JSON 줄이 없다
-  {EXIT_USAGE}  인자가 잘못됐거나 설정에 검사 키가 없다 (playstore.contract_check). 요청하지 않는다
+  {EXIT_USAGE}  인자가 잘못됐거나 설정을 쓸 수 없다: 파일이 없거나 읽히지 않음, YAML 오류, 검사 키 없음,
+     값 오류 (null 블록, 빈 apps, apps 에 없는 reply_apps, 0~1 밖의 비율, page_size 등). 요청하지 않는다
   {EXIT_INCONCLUSIVE}  어긋난 앱은 없지만 응답을 하나도 읽지 못한 앱이 있다 (연결, timeout, HTTP 429/5xx,
      TLS). 나중에 다시 실행한다
 """
@@ -60,7 +63,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     try:
         settings = load_settings(args.config)
-    except (KeyError, ValueError) as exc:
+    except (OSError, yaml.YAMLError, KeyError, ValueError) as exc:
         parser.error(f"{args.config}: 계약 점검 설정을 쓸 수 없다: {exc!r}")
     report = check_contract(settings)
     print(json.dumps(report.as_dict(), ensure_ascii=False))
