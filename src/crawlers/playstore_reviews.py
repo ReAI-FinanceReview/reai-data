@@ -1,7 +1,8 @@
 """Play 스토어 리뷰를 batchexecute로 한 쪽씩 읽는 자체 클라이언트 (Issue #133)
 
-평소 크롤(PlayStoreCrawler._read_reviews)과 app_version 백필(app_version_backfill.fetch_playstore_versions)이
-같은 코드로 읽는다. google-play-scraper 1.2.7의 리뷰 조회(features/reviews.py)를 대신한다.
+평소 크롤(PlayStoreCrawler._read_reviews), app_version 백필(app_version_backfill.fetch_playstore_versions),
+Play 응답 계약 점검(play_contract_check.check_app)이 같은 코드로 읽는다. google-play-scraper 1.2.7의 리뷰
+조회(features/reviews.py)를 대신한다.
 
 - 요청: ``playstore.reviews_url``(언어, 국가를 채운 batchexecute URL)에 ``f.req`` 폼을 POST한다.
   ``f.req``는 RPC id(``playstore.reviews_rpc_id``)와 조회 배열
@@ -14,6 +15,10 @@
   (재시도 뒤에도 남은 위 오류, TLS 실패, 그 밖의 HTTP 상태, 모양이 깨진 응답) ``PlayReviewsError``를
   올린다. 피드의 끝(토큰 없음)이나 빈 목록과는 섞이지 않는다. 그중 응답을 하나도 읽지 못한 실패
   (재시도 뒤에도 남은 위 오류, TLS 실패, 그 밖의 요청 오류)는 하위 클래스 ``PlayRequestError``다.
+  requests가 쓸 수 없는 URL(scheme이나 host가 잘못된 설정, 그런 곳으로의 redirect)은 다시 해도 같으므로
+  바로 ``PlayReviewsError``다.
+- 오류 메시지는 응답 내용을 옮기지 않는다. 파싱 오류는 길이, 위치, 타입 이름만, 전송 오류는 예외 클래스
+  이름의 연쇄(``_exception_classes``)만 적는다. 위치가 바뀌면 응답의 어느 부분이든 리뷰 본문이나 이름일 수 있다.
 - TLS는 requests가 검증하고, 프로세스의 기본 TLS 컨텍스트는 건드리지 않는다.
 """
 

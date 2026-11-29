@@ -36,13 +36,15 @@ EXIT_CODES = {STATUS_OK: EXIT_OK, STATUS_DRIFT: EXIT_DRIFT, STATUS_INCONCLUSIVE:
 
 EXIT_CODES_HELP = f"""\
 exit codes:
-  {EXIT_OK}  모든 앱의 첫 쪽이 계약대로다
-  {EXIT_DRIFT}  계약이 어긋난 앱이 있다 (failures 칸). {EXIT_INCONCLUSIVE} 보다 우선한다.
-     예상하지 못한 예외도 traceback 과 함께 {EXIT_DRIFT} 로 끝나며, 그때는 JSON 줄이 없다
+  {EXIT_OK}  모든 앱의 첫 쪽이 계약대로다. skipped 칸(판정하지 않은 검사, 예를 들어 오래된 리뷰가 없는
+     첫 쪽의 답변 비율)은 종료 코드를 바꾸지 않는다
+  {EXIT_DRIFT}  계약이 어긋난 앱이 있다 (failures 칸). 쓸 수 없는 playstore.reviews_url 도 여기다.
+     {EXIT_INCONCLUSIVE} 보다 우선한다. 예상하지 못한 예외도 traceback 과 함께 {EXIT_DRIFT} 로 끝나며, 그때는 JSON 줄이 없다
   {EXIT_USAGE}  인자가 잘못됐거나 설정을 쓸 수 없다: 파일이 없거나 읽히지 않음, YAML 오류, 검사 키 없음,
      값 오류 (null 블록, 빈 apps, apps 에 없는 reply_apps, 0~1 밖의 비율, page_size 등). 요청하지 않는다
   {EXIT_INCONCLUSIVE}  어긋난 앱은 없지만 응답을 하나도 읽지 못한 앱이 있다 (연결, timeout, HTTP 429/5xx,
-     TLS). 나중에 다시 실행한다
+     TLS, 재시도 뒤에도 남은 PlayGatewayError). 나중에 다시 실행한다. PlayGatewayError 가 여러 번의
+     실행에 걸쳐 계속되면 계약 어긋남일 수 있다 (runbook: src/crawlers/AGENTS.md)
 """
 
 
