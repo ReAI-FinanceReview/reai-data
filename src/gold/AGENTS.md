@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-11-28T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-11-29T00:00:00Z -->
 
 # src/gold
 
@@ -62,12 +62,16 @@ None.
   analyses are in the descriptions of PR #118 and PR #136). Removing a word works the same
   way: `업데이트`, `개선`, `해결` left `_SENTIMENT_DICT` because most reviews using them were
   1–2★ complaints and requests. A sentiment noun that banking apps use as a feature-name prefix
-  (`간편인증`) goes into `_FEATURE_NAME_PREFIXES`, which scores it neutral unless a `하다`
-  inflection follows (`간편한`, `간편합니다`). Predicate-step vocabulary never goes into
-  `_SENTIMENT_DICT` / `_CATEGORY_KEYWORDS`: an entry there is also matched as an Okt noun and as a
-  substring by the surface dictionary (`귀찮` would match inside unrelated tokens), while a
-  predicate-only stem matches only as an Okt Verb/Adjective stem (a test pins this). Where it goes
-  instead: a sentiment stem into
+  (`간편인증`) goes into `_FEATURE_NAME_PREFIXES`, which scores it neutral unless the syllable right
+  after it is one of the `하다` ending syllables listed next to that constant (`간편한`,
+  `간편합니다`). The check reads that one syllable only, so a feature name whose next word starts
+  with such a syllable (`간편할부`, `간편해외송금`) still scores as sentiment; no local review has
+  one yet. Predicate-step vocabulary never goes into `_SENTIMENT_DICT` / `_CATEGORY_KEYWORDS`: the
+  surface dictionary would then claim it first in a review without nouns, as a substring under the
+  ±3-token window, and skip the predicate step's adjacent negation and phrase keywords (a test pins
+  `너무 귀찮고 불편해요` to `불편` alone), and a short stem there also matches inside unrelated words
+  (`쉽` inside `아쉽네요`). A predicate-only stem matches only as an Okt Verb/Adjective stem (a test
+  pins this). Where it goes instead: a sentiment stem into
   `_PREDICATE_LEXICON`; a function verb that `안` turns into an outage report into
   `_NEGATED_FUNCTION_VERBS`, which generates its `안X` phrase keyword; an Okt stem mis-analysis
   into `_STEM_ALIASES`. Any other phrase keyword needs an entry in `_PHRASE_KEYWORDS` and code in
