@@ -21,6 +21,7 @@ import tempfile
 import shutil
 import os
 import json
+import logging
 import re
 import socketserver
 import threading
@@ -995,6 +996,21 @@ class RawAnswerServer:
         self._server.shutdown()
         self._server.server_close()
         self._thread.join()
+
+
+@pytest.fixture
+def play_logs(caplog, monkeypatch):
+    """caplog at DEBUG with every Play client, contract check, requests and urllib3 logger enabled.
+
+    alembic/env.py's fileConfig (run by test_db_schema) disables every logger that already exists,
+    as tests/test_appstore_rss.py notes, so in a full run these would drop their records and a
+    no-leak assertion on the logs would pass without reading anything.
+    """
+    for name, logger in list(logging.root.manager.loggerDict.items()):
+        if isinstance(logger, logging.Logger) and name.startswith(('src.crawlers', 'requests', 'urllib3')):
+            monkeypatch.setattr(logger, 'disabled', False)
+    caplog.set_level(logging.DEBUG)
+    return caplog
 
 
 @pytest.fixture

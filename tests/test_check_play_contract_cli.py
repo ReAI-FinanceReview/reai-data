@@ -12,7 +12,6 @@ path, as in ``tests/test_backfill_app_version_cli.py``.
 
 import importlib.util
 import json
-import logging
 import time
 from datetime import timedelta
 from pathlib import Path
@@ -138,9 +137,8 @@ def test_exit_1_when_the_reviews_url_cannot_be_used(cli, play_contract_config, p
     ),
 ])
 def test_received_bytes_of_a_transport_failure_reach_neither_output_nor_logs(
-    cli, play_contract_config, raw_answer_server, capsys, caplog, answer, error
+    cli, play_contract_config, raw_answer_server, capsys, play_logs, answer, error
 ):
-    caplog.set_level(logging.DEBUG)
     raw_answer_server.answer = answer.encode()
     play_contract_config.set_check(apps=[APP], reply_apps=[])
     play_contract_config.config["playstore"]["reviews_url"] = raw_answer_server.url_template
@@ -150,8 +148,9 @@ def test_received_bytes_of_a_transport_failure_reach_neither_output_nor_logs(
     captured = capsys.readouterr()
     [app] = json.loads(captured.out.strip().splitlines()[-1])["apps"]
     assert app["failures"] == [f"PlayRequestError: {ATTEMPTS} attempts failed, last: {error}"]
+    assert "Play 응답 계약 점검" in play_logs.text  # the summary line was captured, so the logs were read
     for secret in (SECRET_TEXT, SECRET_NAME):
-        assert secret not in captured.out + captured.err + caplog.text
+        assert secret not in captured.out + captured.err + play_logs.text
 
 
 def test_exit_2_for_a_bad_argument(cli, play_reviews_server):
@@ -215,9 +214,8 @@ def _inline_payload_body(play_review_item):
 
 @pytest.mark.parametrize("scenario", ["full_page", "wrong_type", "unpaired_reply", "no_prefix", "inline_payload"])
 def test_output_and_logs_carry_no_review_text_user_name_or_body(
-    cli, play_contract_config, play_reviews_server, play_review_item, capsys, caplog, scenario
+    cli, play_contract_config, play_reviews_server, play_review_item, capsys, play_logs, scenario
 ):
-    caplog.set_level(logging.DEBUG)
     play_contract_config.set_check(apps=[APP], reply_apps=[])
     raw_bodies = {"no_prefix": _no_prefix_body, "inline_payload": _inline_payload_body}
     if scenario in raw_bodies:
@@ -235,7 +233,8 @@ def test_output_and_logs_carry_no_review_text_user_name_or_body(
     code = cli.main(["--config", play_contract_config.path])
 
     captured = capsys.readouterr()
-    printed = captured.out + captured.err + caplog.text
+    printed = captured.out + captured.err + play_logs.text
+    assert "Play 응답 계약 점검" in play_logs.text  # the summary line was captured, so the logs were read
     assert (code, json.loads(captured.out.strip().splitlines()[-1])["status"]) == (
         (0, "ok") if scenario == "full_page" else (1, "drift")
     )

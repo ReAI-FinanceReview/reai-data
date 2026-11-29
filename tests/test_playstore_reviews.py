@@ -8,7 +8,6 @@ the live store and nothing is mocked; the crawler runs against the real test dat
 Bronze test writes to a real MinIO bucket.
 """
 import json
-import logging
 import subprocess
 import sys
 import time
@@ -468,10 +467,9 @@ SECRET_BODY = PlayReviewsServer.PREFIX + json.dumps([[SECRET_NAME, SECRET_TEXT]]
     ),
 ])
 def test_a_retried_transport_failure_names_classes_never_received_bytes(
-    raw_answer_server, settings, caplog, answer, error
+    raw_answer_server, settings, play_logs, answer, error
 ):
     """The message and every retry warning carry class names only (issue #137)."""
-    caplog.set_level(logging.DEBUG)
     raw_answer_server.answer = answer.encode()
     attempts = settings.max_retries + 1
 
@@ -480,8 +478,8 @@ def test_a_retried_transport_failure_names_classes_never_received_bytes(
 
     assert str(raised.value) == f'{attempts} attempts failed, last: {error}'
     assert raw_answer_server.connections == attempts
-    assert caplog.text.count(f': {error}\n') == settings.max_retries  # one warning per retry
-    for shown in (str(raised.value), repr(raised.value), caplog.text):
+    assert play_logs.text.count(f': {error}\n') == settings.max_retries  # one warning per retry
+    for shown in (str(raised.value), repr(raised.value), play_logs.text):
         assert SECRET_NAME not in shown and SECRET_TEXT not in shown
 
 
@@ -495,8 +493,9 @@ def test_a_retried_transport_failure_names_classes_never_received_bytes(
         'unusable request or redirect URL: InvalidSchema', id='redirect_to_another_scheme',
     ),
 ])
-def test_an_answer_raised_at_once_names_no_received_bytes(raw_answer_server, settings, caplog, answer, message):
-    caplog.set_level(logging.DEBUG)
+def test_an_answer_raised_at_once_names_no_received_bytes(
+    raw_answer_server, settings, play_logs, answer, message
+):
     raw_answer_server.answer = answer.encode()
 
     with pytest.raises(PlayReviewsError) as raised:
@@ -504,12 +503,12 @@ def test_an_answer_raised_at_once_names_no_received_bytes(raw_answer_server, set
 
     assert (type(raised.value), str(raised.value)) == (PlayReviewsError, message)
     assert raw_answer_server.connections == 1
-    for shown in (str(raised.value), repr(raised.value), caplog.text):
+    assert play_logs.records  # urllib3's DEBUG records: the logs were read, not skipped
+    for shown in (str(raised.value), repr(raised.value), play_logs.text):
         assert SECRET_NAME not in shown and SECRET_TEXT not in shown
 
 
-def test_a_play_gateway_error_retry_message_quotes_nothing(play_reviews_server, settings, caplog):
-    caplog.set_level(logging.DEBUG)
+def test_a_play_gateway_error_retry_message_quotes_nothing(play_reviews_server, settings, play_logs):
     detail = [[f'type.googleapis.com/{GATEWAY_ERROR_MARKER}', [SECRET_NAME, SECRET_TEXT]]]
     body = PlayReviewsServer.envelope(RPC_ID, None, [8, None, detail])
     play_reviews_server.push(APP, *[PlayAnswer(body=body)] * (settings.max_retries + 1))
@@ -518,7 +517,8 @@ def test_a_play_gateway_error_retry_message_quotes_nothing(play_reviews_server, 
         fetch_reviews_page(APP, 10, settings)
 
     assert str(raised.value) == f'{settings.max_retries + 1} attempts failed, last: PlayGatewayError'
-    for shown in (str(raised.value), caplog.text):
+    assert play_logs.text.count(': PlayGatewayError\n') == settings.max_retries  # one warning per retry
+    for shown in (str(raised.value), play_logs.text):
         assert SECRET_NAME not in shown and SECRET_TEXT not in shown
 
 
