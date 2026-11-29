@@ -21,7 +21,7 @@ from src.crawlers.play_contract_check import (
     check_contract,
     contract_check_settings,
 )
-from tests.conftest import PLAY_REVIEW_AT, PlayAnswer
+from tests.conftest import PLAY_REVIEW_AT, PlayAnswer, PlayReviewsServer
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = yaml.safe_load((ROOT / 'config' / 'crawler_config.yml').read_text(encoding='utf-8'))
@@ -205,6 +205,56 @@ def test_an_empty_first_page_drifts(play_contract_config, play_reviews_server):
 
     assert (result.status, result.reviews) == (STATUS_DRIFT, 0)
     assert result.failures == ['the first page has no reviews: the response format moved, or the app was removed']
+
+
+# ========================================
+# B2. DRIFT: PAGING (issue #137 review, A)
+# ========================================
+
+def test_a_full_first_page_with_a_next_page_token_passes(play_contract_config, play_reviews_server, play_review_item):
+    settings = _settings(play_contract_config, apps=[APP], page_size=REVIEWS)
+    play_reviews_server.set_reviews(APP, _page(play_review_item) + [_review(play_review_item, REVIEWS)])
+
+    result = check_app(APP, settings)
+
+    assert (result.status, result.reviews, result.failures) == (STATUS_OK, REVIEWS, [])
+    assert play_reviews_server.requests_for(APP) == [(REVIEWS, None)]
+
+
+def test_a_full_first_page_without_a_next_page_token_drifts(
+    play_contract_config, play_reviews_server, play_review_item
+):
+    """The token slot moved: the crawler and the backfill would stop after this page without an error."""
+    settings = _settings(play_contract_config, apps=[APP], page_size=REVIEWS)
+    body = PlayReviewsServer.envelope(RPC_ID, PlayReviewsServer.page_payload(_page(play_review_item), None))
+    play_reviews_server.push(APP, PlayAnswer(body=body))
+
+    result = check_app(APP, settings)
+
+    assert (result.status, result.failures) == (STATUS_DRIFT, ['a full first page came without a next-page token'])
+
+
+def test_reviews_with_the_same_time_keep_the_page_newest_first(
+    play_contract_config, play_reviews_server, play_review_item
+):
+    settings = _settings(play_contract_config, apps=[APP])
+    play_reviews_server.set_reviews(APP, [_review(play_review_item, i, at=PLAY_REVIEW_AT) for i in range(REVIEWS)])
+
+    assert check_app(APP, settings).failures == []
+
+
+def test_a_page_that_is_not_newest_first_drifts(play_contract_config, play_reviews_server, play_review_item):
+    settings = _settings(play_contract_config, apps=[APP])
+    items = _page(play_review_item)
+    items[3], items[4] = items[4], items[3]  # the older review now comes first
+    play_reviews_server.set_reviews(APP, items)
+
+    result = check_app(APP, settings)
+
+    assert result.status == STATUS_DRIFT
+    assert result.failures == [
+        f'at: 1 of {REVIEWS} reviews are newer than the review before them, so the page is not newest first'
+    ]
 
 
 # ========================================

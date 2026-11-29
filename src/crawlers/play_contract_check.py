@@ -9,10 +9,13 @@ PlayReviewsError를 올리지만, 선택 필드(본문, 작성자 이름, 공감
 1. 요청과 파싱이 성공한다. 응답을 하나도 읽지 못하면(PlayRequestError) 판정 불가(inconclusive),
    그 밖의 PlayReviewsError(봉투, 필수 필드, 토큰 타입, 그 밖의 HTTP 상태)는 계약 어긋남(drift)이다.
 2. 첫 쪽이 비어 있지 않다. 카탈로그 앱의 첫 쪽이 비면 계약 어긋남이거나 내려간 앱이다.
-3. 값이 있는 선택 필드는 타입이 맞다(OPTIONAL_FIELD_TYPES).
-4. 필드별 채움 비율(값이 있고, 문자열이면 비어 있지 않은 리뷰의 비율)이 ``min_filled_ratio`` 이상이다.
-5. replyContent와 repliedAt은 리뷰마다 둘 다 있거나 둘 다 없다.
-6. ``reply_apps``의 앱은 답변 비율이 ``min_reply_ratio`` 이상이다.
+3. ``page_size``건이 꽉 찬 첫 쪽에는 다음 쪽 토큰이 있다. 토큰 위치(payload ``[-2][-1]``)가 바뀌면
+   크롤러와 백필은 오류 없이 첫 쪽에서 멈춘다. 리뷰가 꼭 ``page_size``건뿐인 앱은 여기서 거짓 경보가 난다.
+4. 첫 쪽이 최신순이다. ``at``이 앞 리뷰보다 늦은 리뷰가 없다. 백필의 멈춤 규칙이 최신순에 기댄다.
+5. 값이 있는 선택 필드는 타입이 맞다(OPTIONAL_FIELD_TYPES).
+6. 필드별 채움 비율(값이 있고, 문자열이면 비어 있지 않은 리뷰의 비율)이 ``min_filled_ratio`` 이상이다.
+7. replyContent와 repliedAt은 리뷰마다 둘 다 있거나 둘 다 없다.
+8. ``reply_apps``의 앱은 답변 비율이 ``min_reply_ratio`` 이상이다.
 
 원본 응답, 리뷰 본문, 작성자 이름은 결과에도 로그에도 남기지 않는다. 결과는 건수, 비율, 타입 이름,
 필드 이름뿐이다. 입구는 scripts/check_play_contract.py이고 DAG에는 들어 있지 않다.
@@ -28,6 +31,7 @@ import yaml
 
 from src.utils.logger import get_logger
 from .playstore_reviews import (
+    PlayPage,
     PlayRequestError,
     PlayReviewsError,
     PlayReviewsSettings,
@@ -146,10 +150,9 @@ def _has_type(value: Any, expected: type) -> bool:
     return isinstance(value, expected) and not isinstance(value, bool)
 
 
-def check_reviews(
-    app_id: str, reviews: List[Dict[str, Any]], settings: ContractCheckSettings
-) -> AppContractResult:
-    """Checks 2 to 6 on the first page's review dicts, as fetch_reviews_page returned them."""
+def check_reviews(app_id: str, page: PlayPage, settings: ContractCheckSettings) -> AppContractResult:
+    """Checks 2 to 8 on the first page, as fetch_reviews_page returned it."""
+    reviews = page.reviews
     if not reviews:
         return AppContractResult(
             app_id, STATUS_DRIFT,
@@ -157,6 +160,15 @@ def check_reviews(
         )
     total = len(reviews)
     failures = []
+    if total == settings.page_size and page.next_token is None:
+        failures.append('a full first page came without a next-page token')
+    times = [review['at'] for review in reviews if review['at'] is not None]
+    newer = sum(later > earlier for earlier, later in zip(times, times[1:]))
+    if newer:
+        failures.append(
+            f'at: {newer} of {total} reviews are newer than the review before them, '
+            'so the page is not newest first'
+        )
     for name, expected in OPTIONAL_FIELD_TYPES.items():
         wrong = Counter(
             type(review[name]).__name__ for review in reviews
@@ -195,7 +207,7 @@ def check_app(app_id: str, settings: ContractCheckSettings) -> AppContractResult
         return AppContractResult(app_id, STATUS_INCONCLUSIVE, failures=[f'{type(exc).__name__}: {exc}'])
     except PlayReviewsError as exc:
         return AppContractResult(app_id, STATUS_DRIFT, failures=[f'{type(exc).__name__}: {exc}'])
-    return check_reviews(app_id, page.reviews, settings)
+    return check_reviews(app_id, page, settings)
 
 
 def check_contract(settings: ContractCheckSettings) -> ContractReport:
