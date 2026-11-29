@@ -1,12 +1,12 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-11-26T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-11-29T00:00:00Z -->
 
 # scripts
 
 ## Purpose
 Thin executable entrypoints. Every script inserts the repository root into `sys.path` and then
 delegates to `src.pipeline.steps` (or `src.bootstrap_db` / `src.processing.cleanse` /
-`src.crawlers.app_version_backfill`). They exist so Airflow `BashOperator` tasks, CI jobs, and
+`src.crawlers.app_version_backfill` / `src.crawlers.play_contract_check`). They exist so Airflow `BashOperator` tasks, CI jobs, and
 humans share the same code paths as the step CLI. No business logic belongs here.
 
 ## Key Files
@@ -24,6 +24,7 @@ humans share the same code paths as the step CLI. No business logic belongs here
 | `generate_embeddings.py` | Embedding generation step only (Gold); optional model name argument |
 | `bootstrap_db.py` | Local DB reset/seed wrapper around `src.bootstrap_db.main` |
 | `backfill_app_version.py` | One-off fill of `app_reviews.app_version` from a store re-fetch (issue #125) via `backfill_app_versions` in `src.crawlers.app_version_backfill`. Dry-run by default, `--apply` to write, `--platform appstore\|playstore\|all`, `--config`. Prints a per-app report. Exit codes (`EXIT_CONFIRMED` / `EXIT_ERROR` / `EXIT_USAGE` / `EXIT_UNVERIFIED`, also in `--help`): `0` every miss is `unmatched_confirmed`; `1` an app's store request or DB write failed (`BackfillReport.has_errors`), which wins over `3`; `2` is argparse's usage error and nothing ran; `3` no errors but `unverified` targets remain (`BackfillReport.has_unverified`), so a later re-run may fill more. Not part of the DAG |
+| `check_play_contract.py` | Opt-in live check that the Play reviews answer still has the shape the client reads (issue #137), via `check_contract` in `src.crawlers.play_contract_check`; `--config`. Sends one first-page request per app in `playstore.contract_check.apps` to the live store and prints one JSON line of counts, ratios and failures, never review text, user names or raw bodies. Exit codes (`EXIT_OK` / `EXIT_DRIFT` / `EXIT_USAGE` / `EXIT_INCONCLUSIVE`, also in `--help`): `0` every app keeps the contract; `1` an app drifted, which wins over `3` (an unexpected exception also exits `1`, with a traceback and no JSON line); `2` a bad argument (argparse) or a config the check cannot use (a missing `playstore.contract_check` key, no apps, an unknown field), and nothing was requested; `3` no drift, but no answer could be read for some app (`PlayRequestError`). Not part of the DAG, pytest or CI; the runbook is in `src/crawlers/AGENTS.md` |
 
 ## Subdirectories
 None.
@@ -51,7 +52,9 @@ that decide something themselves have a `tests/test_<script>_cli.py` that loads 
 `tests/test_backfill_app_version_cli.py`, which runs `main()` against the test database and a
 local RSS server for exit codes 0/1/2/3 and the `--platform` mapping, and
 `tests/test_crawl_reviews_cli.py`, which runs `main()` the same way for exit codes 0/1/2 and the
-`--store` default. After
+`--store` default, and `tests/test_check_play_contract_cli.py`, which runs `main()` against the
+local Play server for exit codes 0/1/2/3 and checks that no review text, user name or raw body
+reaches the output or the logs. After
 changing a script, run the corresponding step test plus a manual smoke run against the local stack.
 
 ### Common Patterns
@@ -66,7 +69,7 @@ from src.pipeline.steps import run_x  # noqa: E402
 
 ### Internal
 `src.pipeline.steps`, `src.pipeline.cli`, `src.processing.cleanse`, `src.bootstrap_db`,
-`src.crawlers.app_version_backfill`, `config/dictionaries/`.
+`src.crawlers.app_version_backfill`, `src.crawlers.play_contract_check`, `config/dictionaries/`.
 
 ### External
 `python-dotenv`: `.env` is loaded when a `DatabaseConnector` resolves its URL
