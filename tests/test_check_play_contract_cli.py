@@ -108,6 +108,47 @@ def test_exit_1_wins_over_3(cli, play_contract_config, play_reviews_server, caps
     assert [app["status"] for app in report["apps"]] == ["inconclusive", "drift"]
 
 
+def test_exit_1_when_the_reviews_url_cannot_be_used(cli, play_contract_config, play_reviews_server, capsys):
+    """A URL typo fails the same way on every run, so it is not exit 3 ("run again later")."""
+    play_contract_config.set_check(apps=[APP])
+    play_contract_config.config["playstore"]["reviews_url"] = play_reviews_server.url_template.replace(
+        "http://", "unsupported://", 1
+    )
+    play_contract_config.set_check()
+
+    assert cli.main(["--config", play_contract_config.path]) == cli.EXIT_DRIFT
+    [app] = _printed_report(capsys)["apps"]
+    assert app["failures"] == ["PlayReviewsError: unusable request or redirect URL: InvalidSchema"]
+    assert play_reviews_server.connections == 0
+
+
+@pytest.mark.parametrize("answer, error", [
+    pytest.param(
+        f"{SECRET_NAME} wrote {SECRET_TEXT}\r\n\r\n", "ConnectionError(ProtocolError(BadStatusLine))",
+        id="bad_status_line",
+    ),
+    pytest.param(
+        f"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n{SECRET_NAME} {SECRET_TEXT}\r\n",
+        "ChunkedEncodingError(ProtocolError(InvalidChunkLength))", id="bad_chunk_size_line",
+    ),
+])
+def test_received_bytes_of_a_transport_failure_reach_neither_output_nor_logs(
+    cli, play_contract_config, raw_answer_server, capsys, caplog, answer, error
+):
+    caplog.set_level(logging.DEBUG)
+    raw_answer_server.answer = answer.encode()
+    play_contract_config.set_check(apps=[APP])
+    play_contract_config.config["playstore"]["reviews_url"] = raw_answer_server.url_template
+    play_contract_config.set_check()
+
+    assert cli.main(["--config", play_contract_config.path]) == cli.EXIT_INCONCLUSIVE
+    captured = capsys.readouterr()
+    [app] = json.loads(captured.out.strip().splitlines()[-1])["apps"]
+    assert app["failures"] == [f"PlayRequestError: {ATTEMPTS} attempts failed, last: {error}"]
+    for secret in (SECRET_TEXT, SECRET_NAME):
+        assert secret not in captured.out + captured.err + caplog.text
+
+
 def test_exit_2_for_a_bad_argument(cli, play_reviews_server):
     with pytest.raises(SystemExit) as exited:
         cli.main(["--no-such-flag"])

@@ -8,6 +8,7 @@ the live store and nothing is mocked; the crawler runs against the real test dat
 Bronze test writes to a real MinIO bucket.
 """
 import json
+import logging
 import subprocess
 import sys
 import time
@@ -401,17 +402,124 @@ def test_timeouts_running_out_raise_play_request_error(play_reviews_server, sett
 def test_a_tls_failure_raises_play_request_error(play_reviews_server, settings):
     https = replace(settings, url_template=settings.url_template.replace('http://', 'https://', 1))
 
-    with pytest.raises(PlayRequestError, match='^TLS handshake or certificate verification failed'):
+    with pytest.raises(PlayRequestError) as raised:
         fetch_reviews_page(APP, 10, https)
+    # class names only, following urllib3's MaxRetryError.reason (issue #137)
+    assert str(raised.value) == (
+        'TLS handshake or certificate verification failed: SSLError(MaxRetryError(SSLError(SSLError)))'
+    )
 
 
-def test_another_requests_error_raises_play_request_error(play_reviews_server, settings):
-    """An unsupported scheme fails inside requests before any connection is made."""
-    unsupported = replace(settings, url_template=settings.url_template.replace('http://', 'unsupported://', 1))
+def test_another_requests_error_raises_play_request_error(raw_answer_server, settings):
+    """A redirect loop: requests gives up with TooManyRedirects before any page is read."""
+    raw_answer_server.answer = (
+        f'HTTP/1.1 302 Found\r\nLocation: {PlayReviewsServer.PATH}\r\nContent-Length: 0\r\n'
+        'Connection: close\r\n\r\n'
+    ).encode()
+    looping = replace(settings, url_template=raw_answer_server.url_template)
 
-    with pytest.raises(PlayRequestError, match='^request failed: InvalidSchema'):
-        fetch_reviews_page(APP, 10, unsupported)
+    with pytest.raises(PlayRequestError) as raised:
+        fetch_reviews_page(APP, 10, looping)
+    assert str(raised.value) == 'request failed: TooManyRedirects'
+
+
+@pytest.mark.parametrize('break_url, error', [
+    pytest.param(lambda url: url.replace('http://', 'unsupported://', 1), 'InvalidSchema', id='unknown_scheme'),
+    pytest.param(lambda url: url.split('/', 3)[3], 'MissingSchema', id='no_scheme'),
+    pytest.param(lambda url: url.replace('http://127.0.0.1', 'http://', 1), 'InvalidURL', id='no_host'),
+])
+def test_a_url_requests_cannot_use_is_a_plain_play_reviews_error_at_once(
+    play_reviews_server, settings, break_url, error
+):
+    """A configured URL with a typo: running again later cannot help, so it is not PlayRequestError."""
+    unusable = replace(settings, url_template=break_url(settings.url_template))
+
+    with pytest.raises(PlayReviewsError) as raised:
+        fetch_reviews_page(APP, 10, unusable)
+    assert type(raised.value) is PlayReviewsError
+    assert str(raised.value) == f'unusable request or redirect URL: {error}'
     assert play_reviews_server.connections == 0
+
+
+# ========================================
+# B3. TRANSPORT ERRORS NAME CLASSES, NEVER RECEIVED BYTES (issue #137)
+# ========================================
+
+CHUNKED = 'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n'
+SECRET_BODY = PlayReviewsServer.PREFIX + json.dumps([[SECRET_NAME, SECRET_TEXT]])
+
+
+@pytest.mark.parametrize('answer, error', [
+    pytest.param(
+        f'{SECRET_NAME} wrote {SECRET_TEXT}\r\n\r\n', 'ConnectionError(ProtocolError(BadStatusLine))',
+        id='bad_status_line',
+    ),
+    pytest.param(
+        CHUNKED + f'{SECRET_NAME} {SECRET_TEXT}\r\n', 'ChunkedEncodingError(ProtocolError(InvalidChunkLength))',
+        id='bad_chunk_size_line',
+    ),
+    pytest.param(  # the chunk size says 5, so the next line of the body is read as a chunk size
+        CHUNKED + "5\r\n)]}'\n\r\n" + f'["{SECRET_NAME}","{SECRET_TEXT}"]\r\n0\r\n\r\n',
+        'ChunkedEncodingError(ProtocolError(InvalidChunkLength))', id='chunk_size_out_of_step',
+    ),
+    pytest.param(
+        f'HTTP/1.1 503 Service Unavailable\r\nContent-Length: {len(SECRET_BODY)}\r\n\r\n{SECRET_BODY}', 'HTTP 503',
+        id='http_503_with_a_body',
+    ),
+])
+def test_a_retried_transport_failure_names_classes_never_received_bytes(
+    raw_answer_server, settings, caplog, answer, error
+):
+    """The message and every retry warning carry class names only (issue #137)."""
+    caplog.set_level(logging.DEBUG)
+    raw_answer_server.answer = answer.encode()
+    attempts = settings.max_retries + 1
+
+    with pytest.raises(PlayRequestError) as raised:
+        fetch_reviews_page(APP, 10, replace(settings, url_template=raw_answer_server.url_template))
+
+    assert str(raised.value) == f'{attempts} attempts failed, last: {error}'
+    assert raw_answer_server.connections == attempts
+    assert caplog.text.count(f': {error}\n') == settings.max_retries  # one warning per retry
+    for shown in (str(raised.value), repr(raised.value), caplog.text):
+        assert SECRET_NAME not in shown and SECRET_TEXT not in shown
+
+
+@pytest.mark.parametrize('answer, message', [
+    pytest.param(
+        f'HTTP/1.1 404 Not Found\r\nContent-Length: {len(SECRET_BODY)}\r\n\r\n{SECRET_BODY}', 'HTTP 404',
+        id='http_404_with_a_body',
+    ),
+    pytest.param(
+        f'HTTP/1.1 302 Found\r\nLocation: gopher://x/{SECRET_NAME}{SECRET_TEXT}\r\nContent-Length: 0\r\n\r\n',
+        'unusable request or redirect URL: InvalidSchema', id='redirect_to_another_scheme',
+    ),
+])
+def test_an_answer_raised_at_once_names_no_received_bytes(raw_answer_server, settings, caplog, answer, message):
+    caplog.set_level(logging.DEBUG)
+    raw_answer_server.answer = answer.encode()
+
+    with pytest.raises(PlayReviewsError) as raised:
+        fetch_reviews_page(APP, 10, replace(settings, url_template=raw_answer_server.url_template))
+
+    assert (type(raised.value), str(raised.value)) == (PlayReviewsError, message)
+    assert raw_answer_server.connections == 1
+    for shown in (str(raised.value), repr(raised.value), caplog.text):
+        assert SECRET_NAME not in shown and SECRET_TEXT not in shown
+
+
+def test_a_play_gateway_error_retry_message_quotes_nothing(play_reviews_server, settings, caplog):
+    caplog.set_level(logging.DEBUG)
+    detail = [[f'type.googleapis.com/{GATEWAY_ERROR_MARKER}', [SECRET_NAME, SECRET_TEXT]]]
+    body = PlayReviewsServer.envelope(RPC_ID, None, [8, None, detail])
+    play_reviews_server.push(APP, *[PlayAnswer(body=body)] * (settings.max_retries + 1))
+
+    with pytest.raises(PlayRequestError) as raised:
+        fetch_reviews_page(APP, 10, settings)
+
+    assert str(raised.value) == f'{settings.max_retries + 1} attempts failed, last: PlayGatewayError'
+    for shown in (str(raised.value), caplog.text):
+        assert SECRET_NAME not in shown and SECRET_TEXT not in shown
 
 
 @pytest.mark.parametrize('answer', [

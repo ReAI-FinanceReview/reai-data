@@ -22,6 +22,7 @@ import shutil
 import os
 import json
 import re
+import socketserver
 import threading
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -948,6 +949,58 @@ def play_reviews_server(monkeypatch):
     no_proxy = os.environ.get('NO_PROXY', '')
     monkeypatch.setenv('NO_PROXY', ','.join(filter(None, [no_proxy, '127.0.0.1'])))
     server = PlayReviewsServer()
+    yield server
+    server.close()
+
+
+class RawAnswerServer:
+    """A TCP server on 127.0.0.1 that reads one HTTP request per connection and writes ``answer``
+    back as raw bytes, however malformed, then closes the connection (issue #137).
+
+    It produces the transport failures a well-formed HTTP server cannot: a bad status line, a bad
+    chunk-size line, a redirect that loops or points at another scheme. Tests fill ``answer`` with
+    synthetic data only.
+    """
+
+    def __init__(self):
+        self.answer = b''
+        self.connections = 0
+        raw = self
+
+        class Handler(socketserver.StreamRequestHandler):
+            def handle(self):
+                raw.connections += 1
+                length = 0
+                for line in iter(self.rfile.readline, b''):  # the request line, then the headers
+                    if line in (b'\r\n', b'\n'):
+                        break
+                    name, _, value = line.partition(b':')
+                    if name.strip().lower() == b'content-length':
+                        length = int(value)
+                self.rfile.read(length)
+                self.wfile.write(raw.answer)
+
+        self._server = socketserver.ThreadingTCPServer(('127.0.0.1', 0), Handler)
+        self._server.daemon_threads = True
+        self._thread = threading.Thread(
+            target=self._server.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True
+        )
+        self._thread.start()
+        port = self._server.server_address[1]
+        self.url_template = f'http://127.0.0.1:{port}{PlayReviewsServer.PATH}?hl={{language}}&gl={{country}}'
+
+    def close(self) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+        self._thread.join()
+
+
+@pytest.fixture
+def raw_answer_server(monkeypatch):
+    """RawAnswerServer for the test; requests to it bypass any configured HTTP proxy."""
+    no_proxy = os.environ.get('NO_PROXY', '')
+    monkeypatch.setenv('NO_PROXY', ','.join(filter(None, [no_proxy, '127.0.0.1'])))
+    server = RawAnswerServer()
     yield server
     server.close()
 

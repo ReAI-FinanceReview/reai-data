@@ -63,9 +63,11 @@ class PlayReviewsError(Exception):
 
 
 class PlayRequestError(PlayReviewsError):
-    """No answer could be read: transient failures left after the retries, a TLS failure, or another
-    ``requests`` error. An HTTP 4xx other than 429 and a body that does not parse stay
-    ``PlayReviewsError``: Play answered, and the answer may mean the request or response format moved."""
+    """No answer could be read: transient failures left after the retries (a PlayGatewayError answer
+    among them, treated as throttling as google-play-scraper 1.2.7 did), a TLS failure, or another
+    ``requests`` error. An HTTP 4xx other than 429, a body that does not parse and a URL ``requests``
+    cannot use stay ``PlayReviewsError``: Play answered, and the answer may mean the request or
+    response format moved, or the configured URL is wrong."""
 
 
 @dataclass(frozen=True)
@@ -225,6 +227,32 @@ def _has_payload(text: str, rpc_id: str) -> bool:
         return False
 
 
+# URL errors from requests: a configured URL (or a redirect target) it cannot use. Retrying or
+# running again later gives the same answer, so they are not PlayRequestError.
+_URL_ERRORS = (
+    requests.exceptions.InvalidSchema, requests.exceptions.MissingSchema, requests.exceptions.InvalidURL,
+)
+
+
+def _exception_classes(exc: BaseException) -> str:
+    """``exc``'s class and the classes it wraps (its exception args, then urllib3's ``reason``), as
+    ``ConnectionError(ProtocolError(BadStatusLine))``.
+
+    Never ``str`` or ``repr``: a requests or urllib3 error can carry the bytes it received, such as
+    a status line, a chunk-size line or a redirect target, and those can be review text.
+    """
+    names = []
+    seen = set()
+    current: Optional[BaseException] = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        names.append(type(current).__name__)
+        inner = [arg for arg in current.args if isinstance(arg, BaseException)]
+        inner.append(getattr(current, 'reason', None))
+        current = next((wrapped for wrapped in inner if isinstance(wrapped, BaseException)), None)
+    return '('.join(names) + ')' * (len(names) - 1)
+
+
 def _post(url: str, form: Dict[str, str], settings: PlayReviewsSettings) -> str:
     """POST with TLS verification and the timeout, retrying transient failures with linear backoff.
 
@@ -234,7 +262,8 @@ def _post(url: str, form: Dict[str, str], settings: PlayReviewsSettings) -> str:
 
     Raises ``PlayRequestError`` when no answer could be read (the retried failures once retries run
     out, a TLS failure, any other ``requests`` error) and ``PlayReviewsError`` for any other HTTP
-    error status.
+    error status and for a URL requests cannot use (``_URL_ERRORS``), raised at once. A transport
+    error is described by ``_exception_classes`` only.
     """
     attempts = settings.max_retries + 1
     failure: Optional[str] = None
@@ -247,12 +276,16 @@ def _post(url: str, form: Dict[str, str], settings: PlayReviewsSettings) -> str:
             response = requests.post(url, data=form, timeout=settings.timeout_seconds, verify=True)
         except requests.exceptions.SSLError as exc:
             # A ConnectionError subclass, but a certificate or handshake failure is not transient.
-            raise PlayRequestError(f'TLS handshake or certificate verification failed: {exc!r}') from exc
+            raise PlayRequestError(
+                f'TLS handshake or certificate verification failed: {_exception_classes(exc)}'
+            ) from exc
         except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError) as exc:
-            failure, cause = repr(exc), exc
+            failure, cause = _exception_classes(exc), exc
             continue
+        except _URL_ERRORS as exc:
+            raise PlayReviewsError(f'unusable request or redirect URL: {_exception_classes(exc)}') from exc
         except requests.RequestException as exc:
-            raise PlayRequestError(f'request failed: {exc!r}') from exc
+            raise PlayRequestError(f'request failed: {_exception_classes(exc)}') from exc
         status = response.status_code
         if status == HTTPStatus.TOO_MANY_REQUESTS or status >= HTTPStatus.INTERNAL_SERVER_ERROR:
             failure, cause = f'HTTP {status}', None
