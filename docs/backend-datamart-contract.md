@@ -152,7 +152,9 @@ number of distinct keywords of the review. Since #117 (PR #136) opinion stems an
 count in that denominator, so the same review scores lower: a review with keywords `모바일` and
 `뱅킹` that matches one organization keyword goes from 0.5 to 0.33 once `안되` is added.
 `assigned_dept` does not change, because organization keywords are nouns. A stored assignment
-keeps the confidence computed when it was made until assignment is re-run with `--reassign`.
+keeps the confidence computed when it was made until assignment is re-run with `--reassign`, and
+the mart shows the new value only after its dates are re-aggregated, because the aggregator copies
+`confidence` from `reviews_assigned`.
 
 ## Backend query examples
 
