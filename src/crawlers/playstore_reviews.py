@@ -163,9 +163,15 @@ def review_from_item(item: Any) -> Dict[str, Any]:
 
 
 def parse_reviews_response(text: str, rpc_id: str) -> PlayPage:
-    """Read one batchexecute response body; a body of any other shape raises ``PlayReviewsError``."""
+    """Read one batchexecute response body; a body of any other shape raises ``PlayReviewsError``.
+
+    The messages state the shape only (lengths, positions, type names) and never quote the body:
+    once positions move, any part of it can be review text or a user name. The json errors they
+    carry name a position, not the text there.
+    """
     if not text.startswith(_RESPONSE_PREFIX):
-        raise PlayReviewsError(f'response does not start with {_RESPONSE_PREFIX!r}: {text[:80]!r}')
+        size = f'a body of {len(text)} characters' if text else 'an empty body'
+        raise PlayReviewsError(f'response does not start with {_RESPONSE_PREFIX!r}: {size}')
     try:
         envelope = json.loads(text[len(_RESPONSE_PREFIX):])
         entry = next(
@@ -176,7 +182,8 @@ def parse_reviews_response(text: str, rpc_id: str) -> PlayPage:
         raise PlayReviewsError(f'no {_RESPONSE_ENTRY} {rpc_id} entry in the response: {exc!r}') from exc
     if len(entry) < 3 or not isinstance(entry[2], str):
         # Seen with a bad continuation token: ["wrb.fr", rpc_id, null, null, null, [3], "generic"].
-        raise PlayReviewsError(f'{rpc_id} answered without a payload: {entry!r}')
+        slot = f'payload slot {type(entry[2]).__name__}' if len(entry) > 2 else 'no payload slot'
+        raise PlayReviewsError(f'{rpc_id} answered without a payload: entry of {len(entry)} elements, {slot}')
     try:
         payload = json.loads(entry[2])
         items = payload[0]

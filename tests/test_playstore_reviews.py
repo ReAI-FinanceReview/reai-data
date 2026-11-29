@@ -38,6 +38,10 @@ REVIEWS_PER_APP = CONFIG['playstore']['reviews_per_app']
 APP = 'com.example.bank'
 RPC_ID = CONFIG['playstore']['reviews_rpc_id']
 REQUIRED_ONLY_ITEM = ['only-required', None, 4, None, None, [PLAY_REVIEW_AT]]  # reviewId [0], score [2], at [5][0]
+# ASCII, so a raw body carries them verbatim (json.dumps escapes Korean)
+SECRET_NAME = 'SecretReviewerName'
+SECRET_TEXT = 'secret review text that must not be quoted'
+PREFIX_REPR = repr(PlayReviewsServer.PREFIX.rstrip())  # how the messages name the )]}' prefix
 
 
 @pytest.fixture
@@ -269,6 +273,70 @@ def test_a_review_shifted_by_one_position_raises_without_its_text(
         fetch_reviews_page(APP, 10, settings)
     assert '안 되는' not in str(raised.value)
     assert len(play_reviews_server.requests_for(APP)) == 1  # not retried
+
+
+def _entry_body(*entry):
+    return PlayReviewsServer.PREFIX + json.dumps([['wrb.fr', RPC_ID, *entry]])
+
+
+@pytest.mark.parametrize('build', [
+    pytest.param(
+        lambda item: PlayReviewsServer.envelope(RPC_ID, PlayReviewsServer.page_payload([item], None))[
+            len(PlayReviewsServer.PREFIX):
+        ],
+        id='no_prefix',
+    ),
+    pytest.param(lambda item: SECRET_TEXT + json.dumps([item]), id='not_batchexecute'),
+    pytest.param(lambda item: _entry_body([[item]], None, None, None, 'generic'), id='inline_payload'),
+    pytest.param(lambda item: _entry_body({'reviews': [item]}), id='payload_object'),
+    pytest.param(lambda item: _entry_body(None, [item]), id='reviews_after_a_null_payload'),
+    pytest.param(lambda item: PlayReviewsServer.PREFIX + json.dumps([['other', item]])[:-3], id='envelope_cut_short'),
+    pytest.param(lambda item: PlayReviewsServer.envelope(RPC_ID, json.dumps([item])[:-2]), id='payload_cut_short'),
+    pytest.param(
+        lambda item: PlayReviewsServer.envelope(RPC_ID, '["' + SECRET_NAME + '\\x"]'), id='payload_bad_escape'
+    ),
+    pytest.param(lambda item: PlayReviewsServer.envelope(RPC_ID, json.dumps({'r': [item]})), id='payload_json_object'),
+    pytest.param(lambda item: _page_body({'r': [item]}, None), id='reviews_object'),
+    pytest.param(lambda item: _page_body([REQUIRED_ONLY_ITEM], SECRET_TEXT), id='token_slot_text'),
+    pytest.param(lambda item: _page_body([REQUIRED_ONLY_ITEM], [None, [SECRET_TEXT]]), id='token_list'),
+    pytest.param(lambda item: _page_body([[None] + item], None), id='review_shifted'),
+])
+def test_a_malformed_response_message_quotes_nothing_from_the_body(play_review_item, build):
+    """Once positions move any part of a body can be review text or a name (issue #137)."""
+    body = build(play_review_item('r', content=SECRET_TEXT, user_name=SECRET_NAME))
+    assert SECRET_NAME in body or SECRET_TEXT in body
+
+    with pytest.raises(PlayReviewsError) as raised:
+        parse_reviews_response(body, RPC_ID)
+
+    for shown in (str(raised.value), repr(raised.value)):
+        assert SECRET_NAME not in shown and SECRET_TEXT not in shown
+
+
+@pytest.mark.parametrize('body, message', [
+    pytest.param('', f'response does not start with {PREFIX_REPR}: an empty body', id='empty_body'),
+    pytest.param(
+        'not a batchexecute answer', f'response does not start with {PREFIX_REPR}: a body of 25 characters',
+        id='body_without_prefix',
+    ),
+    pytest.param(
+        PlayReviewsServer.envelope(RPC_ID, None, [3]),
+        f'{RPC_ID} answered without a payload: entry of 7 elements, payload slot NoneType', id='bad_token_answer',
+    ),
+    pytest.param(
+        _entry_body(), f'{RPC_ID} answered without a payload: entry of 2 elements, no payload slot',
+        id='entry_too_short',
+    ),
+    pytest.param(
+        _entry_body([[REQUIRED_ONLY_ITEM]]),
+        f'{RPC_ID} answered without a payload: entry of 3 elements, payload slot list', id='inline_payload',
+    ),
+])
+def test_an_unreadable_envelope_is_described_by_its_shape(body, message):
+    with pytest.raises(PlayReviewsError) as raised:
+        parse_reviews_response(body, RPC_ID)
+
+    assert str(raised.value) == message
 
 
 @pytest.mark.parametrize('position, value, message', [

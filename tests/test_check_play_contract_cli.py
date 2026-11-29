@@ -18,7 +18,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-from src.crawlers.playstore_reviews import PlayReviewsError, parse_reviews_response
 from tests.conftest import PLAY_REVIEW_AT, PlayAnswer, PlayReviewsServer
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -134,14 +133,14 @@ def test_exit_2_when_the_config_cannot_drive_the_check(
 
 
 def _no_prefix_body(play_review_item):
-    """A batchexecute answer without the )]}' prefix: the client quotes its first 80 characters."""
+    """A batchexecute answer without the )]}' prefix; a name sits in its first 80 characters."""
     item = play_review_item("r", user_name=SECRET_NAME)
     body = PlayReviewsServer.envelope(RPC_ID, PlayReviewsServer.page_payload([item], None))
     return body[len(PlayReviewsServer.PREFIX):]
 
 
 def _inline_payload_body(play_review_item):
-    """The reviews inline instead of as a JSON string: the client quotes the whole entry."""
+    """The reviews inline in the wrb.fr entry instead of as a JSON string."""
     entry = ["wrb.fr", RPC_ID, [_items(play_review_item, count=1)], None, None, None, "generic"]
     return PlayReviewsServer.PREFIX + json.dumps([entry])
 
@@ -155,9 +154,7 @@ def test_output_and_logs_carry_no_review_text_user_name_or_body(
     raw_bodies = {"no_prefix": _no_prefix_body, "inline_payload": _inline_payload_body}
     if scenario in raw_bodies:
         body = raw_bodies[scenario](play_review_item)
-        with pytest.raises(PlayReviewsError) as raised:  # the client's own message quotes the body
-            parse_reviews_response(body, RPC_ID)
-        assert SECRET_NAME in str(raised.value)
+        assert SECRET_NAME in body  # the answer carries a name the output must not show
         play_reviews_server.push(APP, PlayAnswer(body=body))
     else:
         items = _items(play_review_item)

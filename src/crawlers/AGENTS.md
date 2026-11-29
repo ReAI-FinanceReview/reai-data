@@ -95,6 +95,9 @@ None.
   `score` from 1 to 5 or an int epoch `at` (every live review had all three, so their positions
   moved; the error names the item, the field and its type, never the value) raise
   `PlayReviewsError`, so a failure never looks like the end of the feed or a page of empty reviews.
+  No message quotes the response, because once positions move any part of it can be review text or
+  a user name: a body without the `)]}'` prefix is described by its length, an entry without a
+  payload by its element count and the type of its payload slot, and a json error by its position.
   When no answer was read at all (the retried failures once retries run out, a TLS failure, any
   other `requests` error) it is the subclass `PlayRequestError`; the crawler and the backfill catch
   the base class and treat both alike, and only the contract check tells them apart.
@@ -200,7 +203,8 @@ client over real HTTP against the local `play_reviews_server` (first, next, last
 HTTP errors, HTTP 429 / 5xx, dropped-connection and PlayGatewayError retries, the linear backoff, a
 review quoting the PlayGatewayError name read at once, a TLS failure raised at once, timeout,
 malformed bodies, reviews missing a required field or shifted by one position, a bad token, which
-failures raise `PlayRequestError` and which stay plain `PlayReviewsError`, field extraction with
+failures raise `PlayRequestError` and which stay plain `PlayReviewsError`, error messages that
+never quote the body, field extraction with
 and without reply and version, and the default TLS context left alone on import, checked in a
 fresh interpreter) and `PlayStoreCrawler.run` over it (every app empty or failing fails
 the store, one failed app is a warning, a review whose positions moved makes its app an error, a
@@ -218,8 +222,8 @@ and just below its minimum, a moved and a wrongly typed optional field, an unpai
 app below its ratio, an empty page, a moved required field, HTTP 404, no answer after the retries,
 the drift / inconclusive / ok precedence, and settings that are missing or would check nothing).
 `tests/test_check_play_contract_cli.py` covers the script's exit codes 0/1/2/3 and that its output
-and logs carry no review text, user name or raw body, including the two client messages that quote
-the answer. No test runs the check against the live store. `tests/conftest.py` still defines
+and logs carry no review text, user name or raw body, also for a body without the prefix and for
+reviews inline in the entry. No test runs the check against the live store. `tests/conftest.py` still defines
 `mock_appstore_api`, but no test uses it, and it cannot run: it depends on the `requests_mock`
 fixture of the requests-mock plugin, which is in neither `pyproject.toml` nor `uv.lock`. Using it
 means adding that dev dependency first.
