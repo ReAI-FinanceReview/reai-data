@@ -71,9 +71,16 @@ Required serving index: `idx_fact_service_aspect_daily_date` on `(date)`.
 |---|---|---:|---|---|---|---|
 | `date` | `DATE` | No | PK member; covered by `idx_fact_service_aspect_daily_date` | UTC reporting date derived from review creation time | `2026-05-01` | Date-range trend filter |
 | `service_id` | `UUID` | No | PK member; FK to `app_service(service_id)` | Logical service identifier | `:service_id` | Service-scoped trend filter |
-| `keyword` | `TEXT` | No | PK member | Extracted aspect keyword | `login` | Keyword label |
+| `keyword` | `TEXT` | No | PK member | Keyword extracted by ABSA: a target noun or an opinion stem / phrase keyword (see below) | `login`, `안되` | Keyword label |
 | `mention_cnt` | `INT` | Yes | Metric | Number of keyword mentions | `37` | Cloud weight / ranking |
 | `avg_sentiment_score` | `FLOAT` | Yes | Metric | Average sentiment score for the keyword | `0.68` | Keyword sentiment trend |
+
+Keywords are not only target nouns. Since #117 (PR #136) the ABSA predicate step appends
+opinion stems (`좋`, `빠르`, `편하`, `느리`) and phrase keywords (`안되`, `안열리`, `못쓰`, `잘쓰`)
+after the noun keywords of every review, because review sentiment exists only as the average of
+these keyword rows. On the local data this moved `안되` from 2 to 138 mentions (rank 428 to 1) and
+`좋` from 23 to 80 (rank 25 to 3). The mart carries no column that tells a noun from an opinion
+stem; marking the source so keyword rankings can exclude opinion stems is tracked in #138.
 
 ### `fact_category_radar_scores`
 
@@ -117,7 +124,7 @@ The table is partitioned by `RANGE (date)`.
 | `is_action_required` | `BOOLEAN` | Yes | Covered by partial action index for `true` rows | Whether the review needs action | `true` | Action queue filter |
 | `is_attention_required` | `BOOLEAN` | Yes | Filter/display field | Whether the review needs attention | `false` | Attention queue filter |
 | `assigned_dept` | `TEXT[]` | Yes | Display/filter candidate | Assigned department list, produced by the assigner selected via `DEPT_PRODUCTION_ASSIGNER` (default `rule`) | `{support,product}` | Routing display |
-| `keyword` | `TEXT[]` | Yes | GIN-indexed keyword array | Review keyword array | `{login,crash}` | Keyword filtering/search |
+| `keyword` | `TEXT[]` | Yes | GIN-indexed keyword array | Review keyword array: target nouns and opinion stems / phrase keywords, as in `fact_service_aspect_daily.keyword` | `{login,안되}` | Keyword filtering/search |
 | `confidence` | `FLOAT` | Yes | Metric | Department assignment confidence, from the same assigner as `assigned_dept` | `0.91` | Routing confidence display |
 
 Both assignment columns are populated by a LEFT JOIN against `reviews_assigned`,

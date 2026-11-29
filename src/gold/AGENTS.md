@@ -59,13 +59,15 @@ None.
   `ANALYZED`.
 - New ABSA vocabulary must be justified on reviews outside the cases it is meant to fix: check
   that its polarity matches star ratings on existing `ANALYZED` reviews (the #94 and #117 case
-  analyses are in the descriptions of PR #118 and the #117 PR). Removing a word works the same
+  analyses are in the descriptions of PR #118 and PR #136). Removing a word works the same
   way: `업데이트`, `개선`, `해결` left `_SENTIMENT_DICT` because most reviews using them were
   1–2★ complaints and requests. A sentiment noun that banking apps use as a feature-name prefix
-  (`간편인증`) goes into `_FEATURE_NAME_PREFIXES`, which scores it neutral unless a predicate ending
-  follows. Predicate-step vocabulary never goes into `_SENTIMENT_DICT` / `_CATEGORY_KEYWORDS`:
-  those also feed the noun and surface-dictionary steps, so an entry there changes far more
-  reviews (a test pins this). Where it goes instead: a sentiment stem into
+  (`간편인증`) goes into `_FEATURE_NAME_PREFIXES`, which scores it neutral unless a `하다`
+  inflection follows (`간편한`, `간편합니다`). Predicate-step vocabulary never goes into
+  `_SENTIMENT_DICT` / `_CATEGORY_KEYWORDS`: an entry there is also matched as an Okt noun and as a
+  substring by the surface dictionary (`귀찮` would match inside unrelated tokens), while a
+  predicate-only stem matches only as an Okt Verb/Adjective stem (a test pins this). Where it goes
+  instead: a sentiment stem into
   `_PREDICATE_LEXICON`; a function verb that `안` turns into an outage report into
   `_NEGATED_FUNCTION_VERBS`, which generates its `안X` phrase keyword; an Okt stem mis-analysis
   into `_STEM_ALIASES`. Any other phrase keyword needs an entry in `_PHRASE_KEYWORDS` and code in
@@ -77,7 +79,8 @@ None.
   attaches such as `귀찮지가`, `귀찮질`) and the next token is the long-form `않다` or `못`+`하다`
   (`귀찮지 않아요`; not `느려서 못 하겠어요`). Short and long forms together cancel out. A wish,
   request, obligation, question, or conjecture (`않게 해주세요`, `않았으면`, `않나요`, `않길`,
-  `않아야`, `않습니까`, `않는지`, `않을텐데`, `않아요?`) is not a denial; `않으면서`, `않나 봐요`, and a
+  `않아야`, `않습니까`, `않는지`, `않을텐데`, `않을 텐데`, `않아요?`, `않게 됐어요?`) is not a denial;
+  `않으면서`, a reason (`않길래`, `않는지라`), an inference (`않나 봐요`, `않은가 봐요`), and a
   realized result (`않게 됐어요`, but not `않게 됐으면`) are. Unifying the two rules was measured
   in #117 and deferred: on the local data the window changes a single sentiment keyword's score
   (`먹통` in `먹통입니다 저장 버튼이 안 눌려`, wrongly), while adjacency cannot read `오류가 안 나요`
