@@ -18,7 +18,6 @@ PlayReviewsError를 올리지만, 선택 필드(본문, 작성자 이름, 공감
 필드 이름뿐이다. 입구는 scripts/check_play_contract.py이고 DAG에는 들어 있지 않다.
 """
 
-import re
 import time
 from collections import Counter
 from dataclasses import dataclass, field
@@ -52,11 +51,6 @@ OPTIONAL_FIELD_TYPES = {
     'replyContent': str,
     'repliedAt': datetime,
 }
-
-# Two PlayReviewsError messages quote the answer after ': ' as a repr: the start of a body without
-# the )]}' prefix, and a wrb.fr entry without a payload. Once positions move, the quoted part can
-# hold review text or a user name, so it is cut before a message is reported.
-_QUOTED_TAIL = re.compile(r''': ['"\[{].*''', re.DOTALL)
 
 
 @dataclass(frozen=True)
@@ -152,11 +146,6 @@ def _has_type(value: Any, expected: type) -> bool:
     return isinstance(value, expected) and not isinstance(value, bool)
 
 
-def describe_error(exc: PlayReviewsError) -> str:
-    """The error's type and message, with any part of the answer the message quotes cut off."""
-    return f'{type(exc).__name__}: {_QUOTED_TAIL.sub("", str(exc), count=1)}'
-
-
 def check_reviews(
     app_id: str, reviews: List[Dict[str, Any]], settings: ContractCheckSettings
 ) -> AppContractResult:
@@ -196,13 +185,16 @@ def check_reviews(
 
 
 def check_app(app_id: str, settings: ContractCheckSettings) -> AppContractResult:
-    """Request the app's first page once (with the client's retries) and run every check on it."""
+    """Request the app's first page once (with the client's retries) and run every check on it.
+
+    A client error is reported as its type and message; the client's messages never quote the answer.
+    """
     try:
         page = fetch_reviews_page(app_id, settings.page_size, settings.client)
     except PlayRequestError as exc:
-        return AppContractResult(app_id, STATUS_INCONCLUSIVE, failures=[describe_error(exc)])
+        return AppContractResult(app_id, STATUS_INCONCLUSIVE, failures=[f'{type(exc).__name__}: {exc}'])
     except PlayReviewsError as exc:
-        return AppContractResult(app_id, STATUS_DRIFT, failures=[describe_error(exc)])
+        return AppContractResult(app_id, STATUS_DRIFT, failures=[f'{type(exc).__name__}: {exc}'])
     return check_reviews(app_id, page.reviews, settings)
 
 
