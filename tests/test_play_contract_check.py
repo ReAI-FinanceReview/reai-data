@@ -7,6 +7,8 @@ values, so each case moves a page just past one of them. No request reaches the 
 nothing is mocked.
 """
 import math
+import time
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -31,6 +33,10 @@ ATTEMPTS = CONFIG['playstore']['max_retries'] + 1
 APP = 'com.example.bank'
 REPLY_APP = 'com.example.replying'
 REVIEWS = 20  # reviews on a test app's first page, fewer than page_size
+AGE_DAYS = CHECK['reply_min_age_days']
+NOW = int(time.time())
+AGED_AT = NOW - int(timedelta(days=AGE_DAYS + 1).total_seconds())  # old enough to count for the reply ratio
+YOUNG_AT = NOW - int(timedelta(hours=1).total_seconds())  # too new to have a reply yet
 # play_review_item arguments that leave one optional field without a value
 BLANK = {
     'content': {'content': ''},
@@ -40,10 +46,12 @@ BLANK = {
 }
 
 
-def _review(play_review_item, index, replied=True, **fields):
-    values = {'version': '7.12.0', 'thumbs_up': index, 'at': PLAY_REVIEW_AT - index}
+def _review(play_review_item, index, replied=True, at=None, **fields):
+    """Review ``index`` of a page, newest first; old enough for the reply ratio unless ``at`` says."""
+    at = AGED_AT - index if at is None else at
+    values = {'version': '7.12.0', 'thumbs_up': index, 'at': at}
     if replied:
-        values.update(reply='답변 드립니다', replied_at=PLAY_REVIEW_AT - index + 60)
+        values.update(reply='답변 드립니다', replied_at=at + 60)
     values.update(fields)
     return play_review_item(f'r-{index}', values.pop('version'), **values)
 
@@ -190,11 +198,59 @@ def test_a_reply_app_replying_less_than_its_minimum_drifts(
     if replied_below_minimum:
         assert result.status == STATUS_DRIFT
         assert result.failures == [
-            f"replyContent: {replied} of {REVIEWS} reviews replied, below the minimum ratio "
-            f"{CHECK['min_reply_ratio']} for a reply app"
+            f"replyContent: {replied} of {REVIEWS} reviews older than {AGE_DAYS} days replied, "
+            f"below the minimum ratio {CHECK['min_reply_ratio']} for a reply app"
         ]
     else:
         assert (result.status, result.failures) == (STATUS_OK, [])
+    assert result.skipped == []
+
+
+def _young_then_aged(play_review_item, aged_replied):
+    """Half the page newer than reply_min_age_days and unanswered, then older reviews of which the
+    first ``aged_replied`` are answered: a day when reviews came in faster than replies."""
+    half = REVIEWS // 2
+    young = [_review(play_review_item, i, replied=False, at=YOUNG_AT - i) for i in range(half)]
+    return young + [_review(play_review_item, i, replied=i - half < aged_replied) for i in range(half, REVIEWS)]
+
+
+@pytest.mark.parametrize('replied_below_minimum', [False, True])
+def test_the_reply_ratio_counts_only_reviews_older_than_the_minimum_age(
+    play_contract_config, play_reviews_server, play_review_item, replied_below_minimum
+):
+    """Counted over the whole page the young reviews would push the ratio below the minimum."""
+    settings = _settings(play_contract_config, apps=[REPLY_APP], reply_apps=[REPLY_APP])
+    aged = REVIEWS - REVIEWS // 2
+    replied = math.ceil(CHECK['min_reply_ratio'] * aged) - replied_below_minimum
+    play_reviews_server.set_reviews(REPLY_APP, _young_then_aged(play_review_item, replied))
+
+    result = check_app(REPLY_APP, settings)
+
+    assert result.skipped == []
+    if replied_below_minimum:
+        assert result.failures == [
+            f"replyContent: {replied} of {aged} reviews older than {AGE_DAYS} days replied, "
+            f"below the minimum ratio {CHECK['min_reply_ratio']} for a reply app"
+        ]
+    else:
+        assert replied / REVIEWS < CHECK['min_reply_ratio']  # the whole page would have drifted
+        assert (result.status, result.failures) == (STATUS_OK, [])
+
+
+def test_a_page_with_no_review_old_enough_skips_the_reply_ratio(
+    play_contract_config, play_reviews_server, play_review_item
+):
+    """A spike of new reviews: the ratio is neither a failure nor a silent pass, it is listed."""
+    settings = _settings(play_contract_config, apps=[REPLY_APP], reply_apps=[REPLY_APP])
+    play_reviews_server.set_reviews(
+        REPLY_APP, [_review(play_review_item, i, replied=False, at=YOUNG_AT - i) for i in range(REVIEWS)]
+    )
+
+    result = check_app(REPLY_APP, settings)
+
+    assert (result.status, result.failures) == (STATUS_OK, [])
+    assert result.skipped == [f'replyContent ratio: no review older than {AGE_DAYS} days on the first page']
+    assert result.as_dict()['skipped'] == result.skipped
 
 
 def test_an_empty_first_page_drifts(play_contract_config, play_reviews_server):

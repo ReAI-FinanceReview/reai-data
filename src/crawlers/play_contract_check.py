@@ -15,7 +15,9 @@ PlayReviewsError를 올리지만, 선택 필드(본문, 작성자 이름, 공감
 5. 값이 있는 선택 필드는 타입이 맞다(OPTIONAL_FIELD_TYPES).
 6. 필드별 채움 비율(값이 있고, 문자열이면 비어 있지 않은 리뷰의 비율)이 ``min_filled_ratio`` 이상이다.
 7. replyContent와 repliedAt은 리뷰마다 둘 다 있거나 둘 다 없다.
-8. ``reply_apps``의 앱은 답변 비율이 ``min_reply_ratio`` 이상이다.
+8. ``reply_apps``의 앱은 답변 비율이 ``min_reply_ratio`` 이상이다. 답변은 리뷰가 올라온 뒤 며칠 걸려
+   달리므로, ``reply_min_age_days``보다 오래된 리뷰로만 센다. 그런 리뷰가 첫 쪽에 없으면 판정하지 않고
+   ``skipped``에 적는다(리뷰가 몰린 날 거짓 drift를 막음).
 
 원본 응답, 리뷰 본문, 작성자 이름은 결과에도 로그에도 남기지 않는다. 결과는 건수, 비율, 타입 이름,
 필드 이름뿐이다. 입구는 scripts/check_play_contract.py이고 DAG에는 들어 있지 않다.
@@ -24,7 +26,7 @@ PlayReviewsError를 올리지만, 선택 필드(본문, 작성자 이름, 공감
 import time
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Dict, FrozenSet, List, Tuple
 
 import yaml
@@ -66,6 +68,7 @@ class ContractCheckSettings:
     min_filled_ratio: Dict[str, float]
     reply_apps: FrozenSet[str]
     min_reply_ratio: float
+    reply_min_age_days: float
     delay_seconds: float
     client: PlayReviewsSettings
 
@@ -92,6 +95,7 @@ def contract_check_settings(config: Dict[str, Any]) -> ContractCheckSettings:
         min_filled_ratio=min_filled_ratio,
         reply_apps=frozenset(check['reply_apps']),
         min_reply_ratio=check['min_reply_ratio'],
+        reply_min_age_days=check['reply_min_age_days'],
         delay_seconds=config['global']['delay_between_requests'],
         client=play_reviews_settings(config),
     )
@@ -106,13 +110,15 @@ def load_settings(config_path: str) -> ContractCheckSettings:
 @dataclass
 class AppContractResult:
     """One app's first page: ``filled`` counts the reviews whose field holds a value (a non-empty
-    one for a str); ``failures`` say what drifted, or why there is no verdict."""
+    one for a str); ``failures`` say what drifted, or why there is no verdict; ``skipped`` names the
+    checks the page could not judge, which neither fail nor pass."""
 
     app_id: str
     status: str
     reviews: int = 0
     filled: Dict[str, int] = field(default_factory=dict)
     failures: List[str] = field(default_factory=list)
+    skipped: List[str] = field(default_factory=list)
 
     def as_dict(self) -> Dict[str, Any]:
         return {
@@ -122,6 +128,7 @@ class AppContractResult:
             'filled': self.filled,
             'filled_ratio': {name: count / self.reviews for name, count in self.filled.items()},
             'failures': self.failures,
+            'skipped': self.skipped,
         }
 
 
@@ -188,12 +195,22 @@ def check_reviews(app_id: str, page: PlayPage, settings: ContractCheckSettings) 
     unpaired = sum((review['replyContent'] is None) != (review['repliedAt'] is None) for review in reviews)
     if unpaired:
         failures.append(f'replyContent/repliedAt: {unpaired} of {total} reviews carry only one of the two')
-    if app_id in settings.reply_apps and filled['replyContent'] / total < settings.min_reply_ratio:
-        failures.append(
-            f"replyContent: {filled['replyContent']} of {total} reviews replied, below the minimum ratio "
-            f'{settings.min_reply_ratio} for a reply app'
-        )
-    return AppContractResult(app_id, STATUS_DRIFT if failures else STATUS_OK, total, filled, failures)
+    skipped = []
+    if app_id in settings.reply_apps:
+        days = settings.reply_min_age_days
+        # `at` is naive local time (datetime.fromtimestamp), so the cutoff is too.
+        cutoff = datetime.now() - timedelta(days=days)
+        aged = [review for review in reviews if review['at'] is not None and review['at'] <= cutoff]
+        replied = sum(_filled(review['replyContent']) for review in aged)
+        if not aged:
+            skipped.append(f'replyContent ratio: no review older than {days} days on the first page')
+        elif replied / len(aged) < settings.min_reply_ratio:
+            failures.append(
+                f'replyContent: {replied} of {len(aged)} reviews older than {days} days replied, '
+                f'below the minimum ratio {settings.min_reply_ratio} for a reply app'
+            )
+    status = STATUS_DRIFT if failures else STATUS_OK
+    return AppContractResult(app_id, status, total, filled, failures, skipped)
 
 
 def check_app(app_id: str, settings: ContractCheckSettings) -> AppContractResult:
@@ -220,6 +237,7 @@ def check_contract(settings: ContractCheckSettings) -> ContractReport:
         logger.info(
             f"🤖 Play 응답 계약 점검 {app_id}: {result.status}, 리뷰 {result.reviews}건"
             + (f", 어긋남: {'; '.join(result.failures)}" if result.failures else "")
+            + (f", 판정 안 함: {'; '.join(result.skipped)}" if result.skipped else "")
         )
         results.append(result)
     return ContractReport(results)

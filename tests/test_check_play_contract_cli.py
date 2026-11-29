@@ -13,12 +13,14 @@ path, as in ``tests/test_backfill_app_version_cli.py``.
 import importlib.util
 import json
 import logging
+import time
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 import yaml
 
-from tests.conftest import PLAY_REVIEW_AT, PlayAnswer, PlayReviewsServer
+from tests.conftest import PlayAnswer, PlayReviewsServer
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT_PATH = ROOT / "scripts" / "check_play_contract.py"
@@ -27,6 +29,9 @@ RPC_ID = CONFIG["playstore"]["reviews_rpc_id"]
 ATTEMPTS = CONFIG["playstore"]["max_retries"] + 1
 APP = "com.example.bank"
 OTHER_APP = "com.example.other"
+# old enough for the reply ratio (playstore.contract_check.reply_min_age_days), so every run judges it
+REPLY_AGE = timedelta(days=CONFIG["playstore"]["contract_check"]["reply_min_age_days"] + 1)
+AGED_AT = int(time.time()) - int(REPLY_AGE.total_seconds())
 # ASCII, so a raw body carries them verbatim (json.dumps escapes Korean)
 SECRET_TEXT = "secret review text that must not be printed"
 SECRET_NAME = "SecretReviewerName"
@@ -49,7 +54,7 @@ def _items(play_review_item, count=10, **fields):
     values = {"content": SECRET_TEXT, "user_name": SECRET_NAME, "reply": SECRET_TEXT}
     values.update(fields)
     return [
-        play_review_item(f"r{i}", "7.12.0", at=PLAY_REVIEW_AT - i, replied_at=PLAY_REVIEW_AT, **values)
+        play_review_item(f"r{i}", "7.12.0", at=AGED_AT - i, replied_at=AGED_AT, **values)
         for i in range(count)
     ]
 
