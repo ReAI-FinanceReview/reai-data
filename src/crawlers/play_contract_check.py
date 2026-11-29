@@ -1,0 +1,221 @@
+"""Play 리뷰 응답 계약을 실제 Play에서 확인하는 선택 실행 검사 (Issue #137)
+
+playstore_reviews가 기대는 batchexecute RPC와 응답 위치는 공개 API가 아니어서 Google이 예고 없이
+바꿀 수 있다. 봉투, 필수 필드(reviewId, score, at), 토큰 타입이 바뀌면 클라이언트가
+PlayReviewsError를 올리지만, 선택 필드(본문, 작성자 이름, 공감 수, 버전, 답변)의 위치가 바뀌면
+오류 없이 None으로 읽힌다. 이 검사는 ``playstore.contract_check.apps``의 앱마다 첫 쪽(최신순)을
+한 번 받아 다음을 본다.
+
+1. 요청과 파싱이 성공한다. 응답을 하나도 읽지 못하면(PlayRequestError) 판정 불가(inconclusive),
+   그 밖의 PlayReviewsError(봉투, 필수 필드, 토큰 타입, 그 밖의 HTTP 상태)는 계약 어긋남(drift)이다.
+2. 첫 쪽이 비어 있지 않다. 카탈로그 앱의 첫 쪽이 비면 계약 어긋남이거나 내려간 앱이다.
+3. 값이 있는 선택 필드는 타입이 맞다(OPTIONAL_FIELD_TYPES).
+4. 필드별 채움 비율(값이 있고, 문자열이면 비어 있지 않은 리뷰의 비율)이 ``min_filled_ratio`` 이상이다.
+5. replyContent와 repliedAt은 리뷰마다 둘 다 있거나 둘 다 없다.
+6. ``reply_apps``의 앱은 답변 비율이 ``min_reply_ratio`` 이상이다.
+
+원본 응답, 리뷰 본문, 작성자 이름은 결과에도 로그에도 남기지 않는다. 결과는 건수, 비율, 타입 이름,
+필드 이름뿐이다. 입구는 scripts/check_play_contract.py이고 DAG에는 들어 있지 않다.
+"""
+
+import re
+import time
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, Dict, FrozenSet, List, Tuple
+
+import yaml
+
+from src.utils.logger import get_logger
+from .playstore_reviews import (
+    PlayRequestError,
+    PlayReviewsError,
+    PlayReviewsSettings,
+    fetch_reviews_page,
+    play_reviews_settings,
+)
+
+logger = get_logger(__name__)
+
+STATUS_OK = 'ok'
+STATUS_DRIFT = 'drift'
+STATUS_INCONCLUSIVE = 'inconclusive'
+
+# What review_from_item returns for each optional field when the value is there (bool is never an
+# int here). The required fields are enforced by parse_reviews_response itself.
+OPTIONAL_FIELD_TYPES = {
+    'content': str,
+    'userName': str,
+    'thumbsUpCount': int,
+    'reviewCreatedVersion': str,
+    'replyContent': str,
+    'repliedAt': datetime,
+}
+
+# Two PlayReviewsError messages quote the answer after ': ' as a repr: the start of a body without
+# the )]}' prefix, and a wrb.fr entry without a payload. Once positions move, the quoted part can
+# hold review text or a user name, so it is cut before a message is reported.
+_QUOTED_TAIL = re.compile(r''': ['"\[{].*''', re.DOTALL)
+
+
+@dataclass(frozen=True)
+class ContractCheckSettings:
+    """Check settings, read from crawler_config.yml by ``contract_check_settings`` with no coded fallbacks."""
+
+    apps: Tuple[str, ...]
+    page_size: int
+    min_filled_ratio: Dict[str, float]
+    reply_apps: FrozenSet[str]
+    min_reply_ratio: float
+    delay_seconds: float
+    client: PlayReviewsSettings
+
+
+def contract_check_settings(config: Dict[str, Any]) -> ContractCheckSettings:
+    """Check settings from a parsed crawler_config.yml.
+
+    A missing key raises ``KeyError``. An empty app list, or a ``min_filled_ratio`` field the client
+    does not read, raises ``ValueError``: either would make the check pass without checking.
+    """
+    check = config['playstore']['contract_check']
+    apps = tuple(check['apps'])
+    min_filled_ratio = dict(check['min_filled_ratio'])
+    unknown = sorted(set(min_filled_ratio) - set(OPTIONAL_FIELD_TYPES))
+    if not apps:
+        raise ValueError('playstore.contract_check.apps is empty')
+    if unknown:
+        raise ValueError(
+            f'playstore.contract_check.min_filled_ratio names fields the client does not read: {unknown}'
+        )
+    return ContractCheckSettings(
+        apps=apps,
+        page_size=check['page_size'],
+        min_filled_ratio=min_filled_ratio,
+        reply_apps=frozenset(check['reply_apps']),
+        min_reply_ratio=check['min_reply_ratio'],
+        delay_seconds=config['global']['delay_between_requests'],
+        client=play_reviews_settings(config),
+    )
+
+
+def load_settings(config_path: str) -> ContractCheckSettings:
+    """Read the check settings from ``config_path``; see ``contract_check_settings`` for what raises."""
+    with open(config_path, encoding='utf-8') as f:
+        return contract_check_settings(yaml.safe_load(f))
+
+
+@dataclass
+class AppContractResult:
+    """One app's first page: ``filled`` counts the reviews whose field holds a value (a non-empty
+    one for a str); ``failures`` say what drifted, or why there is no verdict."""
+
+    app_id: str
+    status: str
+    reviews: int = 0
+    filled: Dict[str, int] = field(default_factory=dict)
+    failures: List[str] = field(default_factory=list)
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {
+            'app_id': self.app_id,
+            'status': self.status,
+            'reviews': self.reviews,
+            'filled': self.filled,
+            'filled_ratio': {name: count / self.reviews for name, count in self.filled.items()},
+            'failures': self.failures,
+        }
+
+
+@dataclass
+class ContractReport:
+    apps: List[AppContractResult]
+
+    @property
+    def status(self) -> str:
+        """``drift`` if any app drifted, else ``inconclusive`` if any app had no verdict, else ``ok``."""
+        statuses = {app.status for app in self.apps}
+        for status in (STATUS_DRIFT, STATUS_INCONCLUSIVE):
+            if status in statuses:
+                return status
+        return STATUS_OK
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {'status': self.status, 'apps': [app.as_dict() for app in self.apps]}
+
+
+def _filled(value: Any) -> bool:
+    return value is not None and value != ''
+
+
+def _has_type(value: Any, expected: type) -> bool:
+    return isinstance(value, expected) and not isinstance(value, bool)
+
+
+def describe_error(exc: PlayReviewsError) -> str:
+    """The error's type and message, with any part of the answer the message quotes cut off."""
+    return f'{type(exc).__name__}: {_QUOTED_TAIL.sub("", str(exc), count=1)}'
+
+
+def check_reviews(
+    app_id: str, reviews: List[Dict[str, Any]], settings: ContractCheckSettings
+) -> AppContractResult:
+    """Checks 2 to 6 on the first page's review dicts, as fetch_reviews_page returned them."""
+    if not reviews:
+        return AppContractResult(
+            app_id, STATUS_DRIFT,
+            failures=['the first page has no reviews: the response format moved, or the app was removed'],
+        )
+    total = len(reviews)
+    failures = []
+    for name, expected in OPTIONAL_FIELD_TYPES.items():
+        wrong = Counter(
+            type(review[name]).__name__ for review in reviews
+            if review[name] is not None and not _has_type(review[name], expected)
+        )
+        if wrong:
+            failures.append(
+                f'{name}: {sum(wrong.values())} of {total} values are {"/".join(sorted(wrong))}, '
+                f'expected {expected.__name__}'
+            )
+    filled = {name: sum(_filled(review[name]) for review in reviews) for name in OPTIONAL_FIELD_TYPES}
+    for name, minimum in settings.min_filled_ratio.items():
+        if filled[name] / total < minimum:
+            failures.append(
+                f'{name}: filled in {filled[name]} of {total} reviews, below the minimum ratio {minimum}'
+            )
+    unpaired = sum((review['replyContent'] is None) != (review['repliedAt'] is None) for review in reviews)
+    if unpaired:
+        failures.append(f'replyContent/repliedAt: {unpaired} of {total} reviews carry only one of the two')
+    if app_id in settings.reply_apps and filled['replyContent'] / total < settings.min_reply_ratio:
+        failures.append(
+            f"replyContent: {filled['replyContent']} of {total} reviews replied, below the minimum ratio "
+            f'{settings.min_reply_ratio} for a reply app'
+        )
+    return AppContractResult(app_id, STATUS_DRIFT if failures else STATUS_OK, total, filled, failures)
+
+
+def check_app(app_id: str, settings: ContractCheckSettings) -> AppContractResult:
+    """Request the app's first page once (with the client's retries) and run every check on it."""
+    try:
+        page = fetch_reviews_page(app_id, settings.page_size, settings.client)
+    except PlayRequestError as exc:
+        return AppContractResult(app_id, STATUS_INCONCLUSIVE, failures=[describe_error(exc)])
+    except PlayReviewsError as exc:
+        return AppContractResult(app_id, STATUS_DRIFT, failures=[describe_error(exc)])
+    return check_reviews(app_id, page.reviews, settings)
+
+
+def check_contract(settings: ContractCheckSettings) -> ContractReport:
+    """Check every configured app in order, waiting ``global.delay_between_requests`` between apps."""
+    results = []
+    for index, app_id in enumerate(settings.apps):
+        if index:
+            time.sleep(settings.delay_seconds)
+        result = check_app(app_id, settings)
+        logger.info(
+            f"🤖 Play 응답 계약 점검 {app_id}: {result.status}, 리뷰 {result.reviews}건"
+            + (f", 어긋남: {'; '.join(result.failures)}" if result.failures else "")
+        )
+        results.append(result)
+    return ContractReport(results)

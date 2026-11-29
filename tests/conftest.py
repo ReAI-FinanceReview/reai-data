@@ -973,6 +973,40 @@ def backfill_config(tmp_path, appstore_rss_server, play_reviews_server) -> str:
     return str(path)
 
 
+class PlayContractConfig:
+    """config/crawler_config.yml for the Play contract check (issue #137), written to ``path``.
+
+    The Play reviews URL points at ``play_reviews_server`` (so no test reaches the live store) and
+    there is no delay or retry wait. ``playstore.contract_check`` keeps its configured values until
+    set_check changes them.
+    """
+
+    def __init__(self, tmp_path: Path, play_server: PlayReviewsServer):
+        config = yaml.safe_load(
+            (Path(__file__).resolve().parents[1] / 'config' / 'crawler_config.yml').read_text(encoding='utf-8')
+        )
+        config['global']['delay_between_requests'] = 0
+        _point_play_at(config, play_server)
+        self.config = config
+        self.path = str(tmp_path / 'crawler_config.yml')
+        self.set_check()
+
+    @property
+    def check(self) -> Dict[str, Any]:
+        return self.config['playstore']['contract_check']
+
+    def set_check(self, **values: Any) -> None:
+        """Update ``playstore.contract_check`` with ``values`` and rewrite the file."""
+        self.check.update(values)
+        Path(self.path).write_text(yaml.safe_dump(self.config, allow_unicode=True), encoding='utf-8')
+
+
+@pytest.fixture
+def play_contract_config(tmp_path, play_reviews_server) -> PlayContractConfig:
+    """PlayContractConfig pointed at play_reviews_server."""
+    return PlayContractConfig(tmp_path, play_reviews_server)
+
+
 class BackfillDb:
     """Committed apps / app_reviews rows for tests that run the backfill on its own connection.
 
