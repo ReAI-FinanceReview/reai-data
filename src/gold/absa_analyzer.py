@@ -70,7 +70,8 @@ _SENTIMENT_DICT: Dict[str, float] = {
 }
 # 업데이트·개선·해결은 감성어로 두지 않는다(명사 키워드 0.5 로는 남는다). 리뷰에서는 '업데이트 후
 # 안돼요', '개선 좀 해주세요', '해결해주세요' 같은 불만·요청 문맥이 대부분이라, ANALYZED 리뷰 중
-# 1-2★ 비율이 28/34, 17/19, 10/13 이었다 (#117). 긍정 점수를 주면 별점과 반대로 간다.
+# 1-2★ 비율이 28/34, 17/19, 10/13 이었다 (#117, PR #136 본문의 case 분석). 긍정 점수를 주면
+# 별점과 반대로 간다.
 
 # 부사 가중치 {부사: 배율}
 _ADV_WEIGHTS: Dict[str, float] = {
@@ -125,11 +126,12 @@ _KEYWORD_TO_CATEGORY: Dict[str, CategoryType] = {
 _SURFACE_KEYWORDS = frozenset(_SENTIMENT_DICT) | frozenset(_KEYWORD_TO_CATEGORY)
 _SURFACE_MAX_LEN = max(map(len, _SURFACE_KEYWORDS))
 
-# 금융 앱이 기능 이름 앞에 붙이는 감성 명사('간편인증', '간편결제', '간편 비밀번호'). 바로 뒤가 용언
-# 어미('간편하고', '간편해요', '간편함', '간편히', '간편했')일 때만 감성으로 본다. ANALYZED 리뷰에서
-# '간편' 키워드 16건 중 13건이 1-2★ 였고 대부분 기능 이름이었다 (#117).
+# 금융 앱이 기능 이름 앞에 붙이는 감성 명사('간편인증', '간편결제', '간편 비밀번호'). 바로 뒤가 '하다'
+# 활용 음절('간편하고', '간편한', '간편할', '간편함', '간편합니다', '간편해요', '간편했', '간편히')일
+# 때만 감성으로 본다. ANALYZED 리뷰에서 '간편' 키워드 16건 중 13건이 1-2★ 였고 대부분 기능
+# 이름이었다 (#117, PR #136 본문의 case 분석).
 _FEATURE_NAME_PREFIXES: Tuple[str, ...] = ("간편",)
-_PREDICATE_ENDING_SYLLABLES: Tuple[str, ...] = ("하", "해", "함", "히", "했")
+_PREDICATE_ENDING_SYLLABLES: Tuple[str, ...] = ("하", "한", "할", "함", "합", "해", "했", "히")
 
 # ----------------------------------------------------------------
 # 용언 단계 (issue #94, #117)
@@ -162,8 +164,9 @@ _NOT_A_DENIAL: Tuple[str, ...] = (
     "않게", "않도록", "않으면", "않았으면", "않을까", "않나",
     "않길", "않기를", "않아야", "않냐", "않은가", "않습니까", "않는지", "않을텐데",
 )
-# 그래도 부정인 형태: 동시('귀찮지 않으면서')
-_DENIAL_DESPITE: Tuple[str, ...] = ("않으면서",)
+# 그래도 부정인 형태: 동시·이유('귀찮지 않으면서', '않길래', '않는지라'). 바람·의문 접두사('않길',
+# '않는지')보다 먼저 본다.
+_DENIAL_DESPITE: Tuple[str, ...] = ("않으면서", "않길래", "않는지라")
 # '않게/않도록' 뒤가 결과('않게 됐어요', '않도록 바뀌었어요')면 부정이다. Okt 어간(돼다, 되어다)은
 # 일정하지 않아 표면형으로 본다. 그 결과가 바람·조건·의문('됐으면', '되길', '돼야', '되나요',
 # '될까요')이면 아직 이뤄지지 않은 것이라 부정이 아니다.
@@ -188,13 +191,14 @@ _PHRASE_KEYWORDS: Dict[str, Tuple[float, Optional[CategoryType]]] = {
 }
 
 # '잘 쓰고 있어요' 류. Okt 가 '잘' 을 '자다' 로 분석해 형태소로는 잡히지 않는다.
-# 과거형·대조형('잘 쓰고 있었는데 / 있던 / 있지만 / 있긴 한데 …')은 불만 리뷰의 도입부이고,
-# 부정형('있지는 않', '있진 않', '있지 못', '중이 아니')은 반대 뜻이라 제외한다. 구문 키워드는
-# 부정 반전을 하지 않으므로 여기서 걸러야 한다.
+# 과거형·대조형('잘 쓰고 있었는데 / 있던 / 있지만 / 있긴 한데 …', '잘 사용 중이었는데 / 중인데 …')은
+# 불만 리뷰의 도입부이고, 부정형('있지는 않', '있진 않', '있지 못', '중이 아니')은 반대 뜻이라
+# 제외한다. 구문 키워드는 부정 반전을 하지 않으므로 여기서 걸러야 한다. 명사가 있는 리뷰에도 쓰이므로
+# (#117) 두 갈래가 같은 형태를 걸러야 한다.
 _SATISFIED_USAGE_RE = re.compile(
     r"잘\s?(?:쓰|사용하)고\s?있"
     r"(?!었|던|는데|다가|지만|으나|긴|기는|지[는도]?\s?(?:않|못)|진\s?(?:않|못))"
-    r"|잘\s?사용\s?중(?!이\s?아니)"
+    r"|잘\s?사용\s?중(?!이\s?아니|이었|이였|였|이던|인데|이다가|이지만|이나|이긴|이기는)"
 )
 
 # 분석 제외 판정용. 클렌징이 넣는 마스킹 토큰([PROFANITY], [EMAIL] 등)은 한글 판정에서 뺀다.
@@ -220,8 +224,9 @@ class _SpanMisalignment(ValueError):
 class _Extraction(NamedTuple):
     """키워드 추출 결과.
 
-    negated: 용언 단계가 Okt 토큰 인접성으로 정한 키워드별 부정 여부. 명사·표면 사전
-        단계의 결과면 None 이고, 그때는 기존 문맥 창 규칙(_has_negation)을 쓴다.
+    negated: 용언 단계 키워드(명사 뒤에 덧붙인 것 포함)의 부정 여부. Okt 토큰 인접성으로 정한다.
+        여기 없는 키워드(명사·표면 사전 단계)는 기존 문맥 창 규칙(_has_negation)을 쓴다. 용언
+        단계가 돌지 않았으면 None 이다.
     noun_step_failed: Okt.nouns 가 예외로 실패했는지. 그 상태에서 0건이면 분석 제외로
         확정할 수 없다.
     """
@@ -260,15 +265,19 @@ def _long_form_denies(
     following = surface[i + 2][0] if i + 2 < len(surface) else ""
     if auxiliary.startswith(_DENIAL_DESPITE):
         return True
-    # '않나 봐요' 는 추측이지만 지금 그렇지 않다는 뜻이다 ('않나요' 반문과 구별)
-    if auxiliary == "않나" and i + 2 < len(stems) and stems[i + 2][0] == "보다":
+    # '않나 봐요', '않은가 봐요' 는 추측이지만 지금 그렇지 않다는 뜻이다 ('않나요' 반문과 구별)
+    if auxiliary in ("않나", "않은가") and i + 2 < len(stems) and stems[i + 2][0] == "보다":
         return True
-    # '귀찮지 않아요?' 는 반문이다
-    if following.startswith("?"):
+    # '귀찮지 않아요?' 는 반문이고, '않을 텐데' 는 추측이다 (Okt 는 '않을' 과 '텐데' 를 나눈다)
+    if following.startswith("?") or (auxiliary == "않을" and following.startswith("텐데")):
         return False
     if auxiliary.startswith(("않게", "않도록")):
-        return following.startswith(_RESULT_VERB_PREFIXES) and not any(
-            marker in following for marker in _UNREALIZED_MARKERS
+        # '않게 됐어요?' 처럼 결과에 반문이 붙으면 아직 이뤄지지 않은 것이다
+        asked = i + 3 < len(surface) and surface[i + 3][0].startswith("?")
+        return (
+            following.startswith(_RESULT_VERB_PREFIXES)
+            and not any(marker in following for marker in _UNREALIZED_MARKERS)
+            and not asked
         )
     return not auxiliary.startswith(_NOT_A_DENIAL)
 
@@ -488,7 +497,7 @@ class GoldABSAAnalyzer:
         if dict_matches:
             return _Extraction(dict_matches, noun_step_failed=noun_step_failed)
         if noun_step_failed or not self._okt:
-            # 정상이면 명사 단계에서 끝났을 리뷰일 수 있다. 용언 단계로 다른 키워드를 굳히지 않고
+            # 정상이면 명사 키워드가 나왔을 리뷰일 수 있다. 용언 단계 키워드만으로 결과를 굳히지 않고
             # 0건으로 돌려 재시도 가능한 실패로 남긴다 (Okt 가 없을 때도 같다).
             return _Extraction([], noun_step_failed=noun_step_failed)
         keywords, negated = self._extract_predicate_keywords_with_spans(text)

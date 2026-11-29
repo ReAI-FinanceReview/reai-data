@@ -128,6 +128,28 @@ class TestSentimentCalculation:
         aspects = {a.keyword: a for a in self.analyzer._analyze(MagicMock(), uuid7(), text)}
         assert aspects["디자인"].sentiment_score == pytest.approx(0.5, abs=1e-4)
 
+    @pytest.mark.parametrize(
+        ("text", "score"),
+        [
+            # '하다' 활용형은 감성이다 (Okt 없이 표면 사전 단계에서 판정)
+            ("간편하고 좋아요", 0.85),
+            ("간편한 앱이에요", 0.85),
+            ("간편할 것 같아요", 0.85),
+            ("간편함", 0.85),
+            ("간편합니다", 0.85),
+            ("간편해요", 0.85),
+            ("간편했어요", 0.85),
+            ("간편히 써요", 0.85),
+            # 기능 이름 앞부분은 중립이다
+            ("간편인증 등록이 안 돼요", 0.5),
+            ("간편 비밀번호 입력", 0.5),
+            ("간편환전 메뉴", 0.5),
+        ],
+    )
+    def test_feature_name_prefix_is_neutral_unless_inflected(self, text, score):
+        aspects = {a.keyword: a for a in self.analyzer._analyze(MagicMock(), uuid7(), text)}
+        assert aspects["간편"].sentiment_score == pytest.approx(score, abs=1e-4)
+
     def test_negation_inverts_score(self):
         """안 + 편리 → 1.0 - 0.85 = 0.15"""
         text = "안 편리한 앱입니다"
@@ -261,6 +283,12 @@ class TestKeywordExtraction:
         """짧은 실사용 리뷰도 aspect row 생성에 필요한 키워드를 추출한다."""
         keywords = _make_analyzer()._extract_keywords(text)
         assert expected_keyword in keywords
+
+    def test_longest_keyword_wins_at_the_same_position(self):
+        """같은 위치에서는 긴 키워드가 이긴다: 고객센터 는 고객 + 센터 로 쪼개지지 않는다 (#117)."""
+        assert _make_analyzer()._dict_match_keywords_with_spans("고객센터 연결이 안돼요") == [
+            ("고객센터", 0, 4)
+        ]
 
 
 # ─────────────────────────────────────────────
@@ -585,18 +613,24 @@ class TestColloquialPredicateTier:
             ("귀찮지 않게 돼야 하는데", {"귀찮": 0.20}),
             ("귀찮지 않게 되나요", {"귀찮": 0.20}),
             ("느려지지 않도록 바뀌었으면", {"느리": 0.20}),
-            # 바람·당위·반문·추측도 지금 그렇다는 뜻이다 (#117, PR #118 독립 검증에서 실측한 오판정)
+            # 바람·당위·반문·추측도 지금 그렇다는 뜻이다 (#117, PR #118 독립 검증에서 실측한 오판정).
+            # '느리지' 는 표면 사전의 '느리' 에 걸려 용언 단계를 타지 않으므로 '느려지지' 로 쓴다
             ("귀찮지 않길", {"귀찮": 0.20}),
             ("귀찮지 않기를 바래요", {"귀찮": 0.20}),
-            ("느리지 않아야 해요", {"느리": 0.20}),
-            ("느리지 않냐", {"느리": 0.20}),
+            ("느려지지 않아야 해요", {"느리": 0.20}),
+            ("느려지지 않냐", {"느리": 0.20}),
             ("귀찮지 않은가요", {"귀찮": 0.20}),
             ("귀찮지 않습니까", {"귀찮": 0.20}),
             ("귀찮지 않는지 모르겠어요", {"귀찮": 0.20}),
-            ("느리지 않을텐데", {"느리": 0.20}),
+            ("느려지지 않을텐데", {"느리": 0.20}),
+            ("느려지지 않을 텐데", {"느리": 0.20}),     # 표준 띄어쓰기: Okt 는 '않을' + '텐데'
             ("귀찮지 않아요?", {"귀찮": 0.20}),
-            # 추측이지만 지금 그렇지 않다는 뜻이다 ('않나요' 반문과 구별)
+            ("귀찮지 않게 됐어요?", {"귀찮": 0.20}),
+            # 추측·이유는 지금 그렇지 않다는 뜻이다 ('않나요' 반문, '않길' 바람과 구별)
             ("귀찮지 않나 봐요", {"귀찮": 0.80}),
+            ("귀찮지 않은가 봐요", {"귀찮": 0.80}),
+            ("귀찮지 않길래 썼어요", {"귀찮": 0.80}),
+            ("귀찮지 않는지라", {"귀찮": 0.80}),
         ],
     )
     def test_predicate_negation_follows_the_adjacent_token(
@@ -658,7 +692,7 @@ class TestColloquialPredicateTier:
 
 class TestSatisfiedUsagePhrase:
     @pytest.mark.parametrize(
-        "text", ["잘 쓰고 있어요", "잘쓰고있음", "잘 사용하고 있습니다", "잘사용중인데"]
+        "text", ["잘 쓰고 있어요", "잘쓰고있음", "잘 사용하고 있습니다", "잘사용중입니다", "잘 사용 중이에요"]
     )
     def test_matches_present_progressive(self, text):
         assert _SATISFIED_USAGE_RE.search(text)
@@ -682,6 +716,15 @@ class TestSatisfiedUsagePhrase:
             "잘 쓰고 있긴 한데 안돼요",             # 양보: 불만 도입부
             "잘 쓰고 있기는 한데",
             "잘 사용 중이 아니에요",
+            # '사용 중' 갈래도 과거·대조형을 거른다. 명사가 있는 리뷰에도 쓰이게 되어(#117)
+            # '잘 사용 중이었는데 업데이트 후 안돼요' 에 잘쓰 0.8 이 붙었다
+            "잘 사용 중이었는데 업데이트 후 안돼요",
+            "잘사용중이였는데",
+            "잘 사용 중인데 오류가 나요",
+            "잘사용중인데",
+            "잘 사용 중이다가 갑자기 안돼요",
+            "잘 사용 중이지만 불편해요",
+            "잘 사용 중이던 기능",
         ],
     )
     def test_ignores_past_contrastive_and_negated_forms(self, text):
@@ -691,7 +734,7 @@ class TestSatisfiedUsagePhrase:
 # ─────────────────────────────────────────────
 # H2. 감성 점수 결함 수정 (issue #117) — 실제 Okt
 # ─────────────────────────────────────────────
-# 사전 조정은 로컬 ANALYZED 리뷰의 별점 분포를 근거로 했다 (PR 본문의 case 분석).
+# 사전 조정은 로컬 ANALYZED 리뷰의 별점 분포를 근거로 했다 (PR #136 본문의 case 분석).
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -933,7 +976,7 @@ class TestProcessSkipWithDatabase:
         "refined_text",
         [
             "로그인",
-            # 정상이면 명사 단계에서 [로그인] 으로 끝나는 리뷰. 용언 단계의 [안되] 로 굳히지 않는다
+            # 정상이면 [로그인, 안되] 가 나오는 리뷰. 명사 없이 용언 단계의 [안되] 만으로 굳히지 않는다
             "로그인 안돼요",
         ],
     )
