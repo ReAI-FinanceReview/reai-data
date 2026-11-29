@@ -213,11 +213,11 @@ def _inline_payload_body(play_review_item):
     return PlayReviewsServer.PREFIX + json.dumps([entry])
 
 
-@pytest.mark.parametrize("scenario", ["full_page", "wrong_type", "no_prefix", "inline_payload"])
+@pytest.mark.parametrize("scenario", ["full_page", "wrong_type", "unpaired_reply", "no_prefix", "inline_payload"])
 def test_output_and_logs_carry_no_review_text_user_name_or_body(
     cli, play_contract_config, play_reviews_server, play_review_item, capsys, caplog, scenario
 ):
-    caplog.set_level(logging.INFO)
+    caplog.set_level(logging.DEBUG)
     play_contract_config.set_check(apps=[APP], reply_apps=[])
     raw_bodies = {"no_prefix": _no_prefix_body, "inline_payload": _inline_payload_body}
     if scenario in raw_bodies:
@@ -228,6 +228,8 @@ def test_output_and_logs_carry_no_review_text_user_name_or_body(
         items = _items(play_review_item)
         if scenario == "wrong_type":
             items[0][6] = SECRET_TEXT  # a text where thumbsUpCount belongs
+        if scenario == "unpaired_reply":
+            items[0][7][2] = None  # the reply (SECRET_TEXT) loses its time
         play_reviews_server.set_reviews(APP, items)
 
     code = cli.main(["--config", play_contract_config.path])

@@ -137,6 +137,23 @@ def test_a_field_filled_below_its_minimum_drifts_naming_the_field(
     assert result.failures == [
         f'{field_name}: filled in {REVIEWS - blank} of {REVIEWS} reviews, below the minimum ratio {minimum}'
     ]
+    assert result.as_dict()['filled_ratio'][field_name] == (REVIEWS - blank) / REVIEWS
+
+
+def test_filled_ratio_is_the_share_of_the_page_that_came_back(
+    play_contract_config, play_reviews_server, play_review_item
+):
+    settings = _settings(play_contract_config, apps=[APP])
+    reviews, without_version = 15, 4  # a page size of its own, so the ratio's denominator shows
+    items = [_review(play_review_item, i, version=None if i < without_version else '7.12.0') for i in range(reviews)]
+    play_reviews_server.set_reviews(APP, items)
+
+    report = check_app(APP, settings).as_dict()
+
+    assert report['reviews'] == reviews
+    assert report['filled']['reviewCreatedVersion'] == reviews - without_version
+    assert report['filled_ratio']['reviewCreatedVersion'] == (reviews - without_version) / reviews
+    assert report['filled_ratio']['content'] == 1.0
 
 
 def test_content_moved_to_another_position_drifts(play_contract_config, play_reviews_server, play_review_item):
@@ -177,10 +194,14 @@ def test_a_value_of_the_wrong_type_drifts_naming_field_and_type(
     assert result.failures == [f'{field_name}: 1 of {REVIEWS} values are {type_name}, expected {expected}']
 
 
-def test_a_reply_without_its_time_drifts(play_contract_config, play_reviews_server, play_review_item):
+@pytest.mark.parametrize('path', [
+    pytest.param((7, 2), id='reply_without_its_time'),
+    pytest.param((7, 1), id='time_without_its_reply'),
+])
+def test_a_reply_and_its_time_must_come_together(play_contract_config, play_reviews_server, play_review_item, path):
     settings = _settings(play_contract_config, apps=[APP])
     items = _page(play_review_item)
-    _set(items[0], (7, 2), None)  # repliedAt reads None, replyContent still there
+    _set(items[0], path, None)  # one of replyContent [7][1] and repliedAt [7][2][0] reads None
     play_reviews_server.set_reviews(APP, items)
 
     result = check_app(APP, settings)
@@ -379,6 +400,35 @@ def test_drift_wins_over_no_verdict_wins_over_ok(
 
     assert [app.status for app in report.apps] == [first, second]
     assert report.status == expected
+
+
+# ========================================
+# C2. PACING (issue #137 review, H)
+# ========================================
+
+DELAY = 0.3  # seconds; long enough to tell a wait from a request to the local server
+
+
+def test_the_check_waits_the_configured_delay_between_apps_only(
+    play_contract_config, play_reviews_server, play_review_item
+):
+    """No wait before the first app or after the last; one wait of the delay between two apps."""
+    play_contract_config.config['global']['delay_between_requests'] = DELAY
+    apps = ['com.example.first', 'com.example.second', 'com.example.third']
+    settings = _settings(play_contract_config, apps=apps)
+    for app_id in apps:
+        play_reviews_server.set_reviews(app_id, _page(play_review_item))
+
+    started = time.monotonic()
+    check_contract(settings)
+    finished = time.monotonic()
+
+    requests = play_reviews_server.requests
+    assert [request['app_id'] for request in requests] == apps  # one request per app, in order
+    times = [request['time'] for request in requests]
+    assert times[0] - started < DELAY
+    assert all(DELAY <= later - earlier < 2 * DELAY for earlier, later in zip(times, times[1:]))
+    assert finished - times[-1] < DELAY
 
 
 # ========================================

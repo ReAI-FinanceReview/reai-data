@@ -24,6 +24,7 @@ import json
 import re
 import socketserver
 import threading
+import time
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -852,6 +853,7 @@ class PlayReviewsServer:
                 request = {
                     'app_id': query[2][0], 'count': paging[0], 'token': paging[2] if len(paging) > 2 else None,
                     'sort': query[1][1], 'rpc_id': rpc_id, 'query': parse_qs(url.query),
+                    'time': time.monotonic(),
                 }
                 play.requests.append(request)
                 queued = play.answers.get(request['app_id'])
