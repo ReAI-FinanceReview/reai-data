@@ -667,6 +667,20 @@ class TestColloquialPredicateTier:
         """대조·과거형 도입부는 '잘 쓰고 있는데 안돼요' 처럼 불만 키워드만 남는다."""
         assert okt_analyzer._extract_keywords(text) == ["안되"]
 
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "로그인 기능을 잘 쓰고 있질 않아요",
+            "로그인 기능을 잘 쓰고 있지를 않아요",
+            "로그인 기능을 잘 사용 중이지 않아요",
+        ],
+    )
+    def test_negated_usage_adds_no_satisfied_phrase_after_nouns(self, okt_analyzer, text):
+        """명사 뒤에 덧붙이는 용언 단계도 부정된 만족 사용에는 잘쓰를 내지 않는다 (PR #136 리뷰)."""
+        keywords = okt_analyzer._extract_keywords(text)
+        assert "로그인" in keywords
+        assert "잘쓰" not in keywords
+
     def test_predicate_keywords_are_appended_after_noun_keywords(self, okt_analyzer):
         """명사가 나와도 용언 단계를 덧붙인다: 감성은 [로그인] 이 아니라 [안되] 에 있다 (#117)."""
         keywords = okt_analyzer._extract_keywords("로그인이 안돼요")
@@ -724,6 +738,10 @@ class TestSatisfiedUsagePhrase:
             "잘 쓰고 있진 않아요",
             "잘 쓰고 있지도 않아요",
             "잘 쓰고 있지 못해요",
+            "잘 쓰고 있질 않아요",                  # 조사가 붙은 부정 (_LONG_FORM_ENDINGS 와 같은 꼴)
+            "잘 쓰고 있지를 않아요",
+            "잘 쓰고 있지가 않아요",
+            "잘 사용하고 있질 못해요",
             "잘 쓰고 있지만 안돼요",                # 대조
             "잘 쓰고 있으나 안돼요",
             "잘 쓰고 있던 거 안돼요",               # 과거
