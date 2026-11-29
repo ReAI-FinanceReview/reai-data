@@ -24,6 +24,7 @@ from src.crawlers.playstore_crawler import PlayStoreCrawler
 from src.crawlers.playstore_reviews import (
     GATEWAY_ERROR_MARKER,
     PlayPage,
+    PlayRequestError,
     PlayReviewsError,
     fetch_reviews_page,
     parse_reviews_response,
@@ -296,6 +297,70 @@ def test_a_bad_continuation_token_raises_instead_of_ending_the_feed(play_reviews
 
     with pytest.raises(PlayReviewsError, match='without a payload'):
         fetch_reviews_page(APP, 10, settings, 'no-such-token')
+
+
+# ========================================
+# B2. NO ANSWER READ: PlayRequestError (issue #137)
+# ========================================
+
+def test_play_request_error_is_a_play_reviews_error():
+    """Callers that catch PlayReviewsError keep catching every failure."""
+    assert issubclass(PlayRequestError, PlayReviewsError)
+
+
+@pytest.mark.parametrize('answer', [
+    pytest.param(PlayAnswer(status=429), id='http_429'),
+    pytest.param(PlayAnswer(status=500), id='http_500'),
+    pytest.param(PlayAnswer(drop=PlayAnswer.BEFORE_ANSWER), id='connection_dropped'),
+    pytest.param(PlayAnswer(drop=PlayAnswer.MID_BODY), id='body_cut_short'),
+    pytest.param(PlayAnswer(body=PlayReviewsServer.gateway_error_body(RPC_ID)), id='play_gateway_error'),
+])
+def test_retries_running_out_raise_play_request_error(play_reviews_server, settings, answer):
+    play_reviews_server.push(APP, *[answer] * (settings.max_retries + 1))
+
+    with pytest.raises(PlayRequestError, match='attempts failed, last: '):
+        fetch_reviews_page(APP, 10, settings)
+
+
+def test_timeouts_running_out_raise_play_request_error(play_reviews_server, settings):
+    quick = replace(settings, timeout_seconds=0.2, max_retries=1)
+    play_reviews_server.push(APP, PlayAnswer(delay=5), PlayAnswer(delay=5))
+
+    with pytest.raises(PlayRequestError, match='last: .*Timeout'):
+        fetch_reviews_page(APP, 10, quick)
+
+
+def test_a_tls_failure_raises_play_request_error(play_reviews_server, settings):
+    https = replace(settings, url_template=settings.url_template.replace('http://', 'https://', 1))
+
+    with pytest.raises(PlayRequestError, match='^TLS handshake or certificate verification failed'):
+        fetch_reviews_page(APP, 10, https)
+
+
+def test_another_requests_error_raises_play_request_error(play_reviews_server, settings):
+    """An unsupported scheme fails inside requests before any connection is made."""
+    unsupported = replace(settings, url_template=settings.url_template.replace('http://', 'unsupported://', 1))
+
+    with pytest.raises(PlayRequestError, match='^request failed: InvalidSchema'):
+        fetch_reviews_page(APP, 10, unsupported)
+    assert play_reviews_server.connections == 0
+
+
+@pytest.mark.parametrize('answer', [
+    pytest.param(PlayAnswer(status=404), id='http_404'),
+    pytest.param(PlayAnswer(status=400), id='http_400'),
+    pytest.param(PlayAnswer(body='not a batchexecute answer'), id='no_prefix'),
+    pytest.param(PlayAnswer(body=PlayReviewsServer.envelope(RPC_ID, None, [3])), id='entry_without_payload'),
+    pytest.param(PlayAnswer(body=_page_body([REQUIRED_ONLY_ITEM], [None, 123])), id='token_int'),
+    pytest.param(PlayAnswer(body=_page_body([[None] + REQUIRED_ONLY_ITEM], None)), id='required_field_moved'),
+])
+def test_an_answer_that_does_not_fit_stays_a_plain_play_reviews_error(play_reviews_server, settings, answer):
+    """Play answered, so the request or response format may have moved: not PlayRequestError."""
+    play_reviews_server.push(APP, answer)
+
+    with pytest.raises(PlayReviewsError) as raised:
+        fetch_reviews_page(APP, 10, settings)
+    assert type(raised.value) is PlayReviewsError
 
 
 # ========================================

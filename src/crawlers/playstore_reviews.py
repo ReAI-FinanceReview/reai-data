@@ -12,7 +12,8 @@
 - 요청 한 번이 한 쪽이다. 연결 오류, 본문을 읽다 끊긴 응답, timeout, HTTP 429/5xx, payload 없이
   PlayGatewayError를 담은 응답은 ``playstore.max_retries``번까지 다시 요청한다. 요청이 실패하면
   (재시도 뒤에도 남은 위 오류, TLS 실패, 그 밖의 HTTP 상태, 모양이 깨진 응답) ``PlayReviewsError``를
-  올린다. 피드의 끝(토큰 없음)이나 빈 목록과는 섞이지 않는다.
+  올린다. 피드의 끝(토큰 없음)이나 빈 목록과는 섞이지 않는다. 그중 응답을 하나도 읽지 못한 실패
+  (재시도 뒤에도 남은 위 오류, TLS 실패, 그 밖의 요청 오류)는 하위 클래스 ``PlayRequestError``다.
 - TLS는 requests가 검증하고, 프로세스의 기본 TLS 컨텍스트는 건드리지 않는다.
 """
 
@@ -59,6 +60,12 @@ _TIMESTAMP_FIELDS = ('at', 'repliedAt')
 
 class PlayReviewsError(Exception):
     """A Play reviews request failed; never the end of the feed, which is a page without a token."""
+
+
+class PlayRequestError(PlayReviewsError):
+    """No answer could be read: transient failures left after the retries, a TLS failure, or another
+    ``requests`` error. An HTTP 4xx other than 429 and a body that does not parse stay
+    ``PlayReviewsError``: Play answered, and the answer may mean the request or response format moved."""
 
 
 @dataclass(frozen=True)
@@ -217,6 +224,10 @@ def _post(url: str, form: Dict[str, str], settings: PlayReviewsSettings) -> str:
     Retried: connection errors, a connection dropped while the body is read, timeouts, HTTP 429
     and 5xx, and a body without a payload that carries PlayGatewayError. A TLS failure (certificate
     verification or handshake) and any other HTTP error status are raised at once.
+
+    Raises ``PlayRequestError`` when no answer could be read (the retried failures once retries run
+    out, a TLS failure, any other ``requests`` error) and ``PlayReviewsError`` for any other HTTP
+    error status.
     """
     attempts = settings.max_retries + 1
     failure: Optional[str] = None
@@ -229,12 +240,12 @@ def _post(url: str, form: Dict[str, str], settings: PlayReviewsSettings) -> str:
             response = requests.post(url, data=form, timeout=settings.timeout_seconds, verify=True)
         except requests.exceptions.SSLError as exc:
             # A ConnectionError subclass, but a certificate or handshake failure is not transient.
-            raise PlayReviewsError(f'TLS handshake or certificate verification failed: {exc!r}') from exc
+            raise PlayRequestError(f'TLS handshake or certificate verification failed: {exc!r}') from exc
         except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError) as exc:
             failure, cause = repr(exc), exc
             continue
         except requests.RequestException as exc:
-            raise PlayReviewsError(f'request failed: {exc!r}') from exc
+            raise PlayRequestError(f'request failed: {exc!r}') from exc
         status = response.status_code
         if status == HTTPStatus.TOO_MANY_REQUESTS or status >= HTTPStatus.INTERNAL_SERVER_ERROR:
             failure, cause = f'HTTP {status}', None
@@ -250,7 +261,7 @@ def _post(url: str, form: Dict[str, str], settings: PlayReviewsSettings) -> str:
             failure, cause = 'PlayGatewayError', None
             continue
         return response.text
-    raise PlayReviewsError(f'{attempts} attempts failed, last: {failure}') from cause
+    raise PlayRequestError(f'{attempts} attempts failed, last: {failure}') from cause
 
 
 def fetch_reviews_page(
@@ -258,7 +269,8 @@ def fetch_reviews_page(
 ) -> PlayPage:
     """Request one page of up to ``count`` newest reviews: the first page, or the one ``token`` names.
 
-    Raises ``PlayReviewsError`` when the request fails or the response cannot be read.
+    Raises ``PlayReviewsError`` when the request fails or the response cannot be read, as its
+    subclass ``PlayRequestError`` when no answer could be read at all.
     """
     url = settings.url_template.format(language=settings.language, country=settings.country)
     text = _post(url, request_form(app_id, count, token, settings.rpc_id), settings)
