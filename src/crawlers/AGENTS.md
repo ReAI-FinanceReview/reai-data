@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-11-28T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-11-29T00:00:00Z -->
 
 # src/crawlers
 
@@ -13,6 +13,9 @@ Each store crawler's `run()` returns a `StoreCrawlSummary` (issue #127): an outc
 makes that store's crawl step fail.
 `app_version_backfill.py` is a one-off maintenance module, not a crawler: it re-fetches reviews
 already in `app_reviews` and UPDATEs only their NULL `app_version`, plus `updated_at` (issue #125).
+`play_contract_check.py` is not a crawler either: an opt-in check that asks the live Play store for
+one page per configured app and reports whether the answer still has the shape
+`playstore_reviews.py` reads (issue #137). Nothing runs it on a schedule.
 
 ## Key Files
 
@@ -21,7 +24,8 @@ already in `app_reviews` and UPDATEs only their NULL `app_version`, plus `update
 | `base_crawler.py` | `BaseCrawler(ABC)`: config/app-id loading, request pacing, `collect_app_records()`, `save_crawl_batch()`, `save_daily_batch()`, `run()` template. Owns Parquet format consistency for all stores |
 | `appstore_crawler.py` | `AppStoreCrawler`: reads each app through `appstore_rss.read_feed` (`read_reviews`: stops once `appstore.max_reviews_per_app` reviews are in, never at an empty page); app-id file from `config.app_ids.appstore`. `run()` returns a `StoreCrawlSummary` with each app's `read_outcome`, and sets `failure` at the empty-feed cutoff (`appstore.max_consecutive_empty_feeds`). App name: the RSS app-metadata entry's `im:name`, else `app_{app_id}`. Record `app_version` comes from the entry's `im:version.label` via the static `_extract_app_version` |
 | `playstore_crawler.py` | `PlayStoreCrawler`: reads each app through `playstore_reviews.fetch_reviews_page` (`get_playstore_reviews`: up to `playstore.reviews_per_app` newest reviews, at most `playstore.page_size` per request, following continuation tokens until a page has none; `run()` reads through `_read_reviews`, which also returns the `PlayReviewsError` that stopped it, and `get_playstore_reviews` raises it); app-id file from `config.app_ids.playstore`. `run()` returns a `StoreCrawlSummary` (`ok` / `feed_empty` / `error` per app; an app whose request failed is `error`, keeping as records and in `fetched` the reviews read before the failure) whose `failure` is `playstore_failure`: every app returned zero reviews. App name: the catalog `apps` row's name when that row exists, else `app_{app_id}`. Record `app_version` comes from `reviewCreatedVersion` via the static `_extract_app_version`, `None` when the store omits it |
-| `playstore_reviews.py` | The one Play reviews client, shared by `PlayStoreCrawler` and the backfill (issue #133), replacing google-play-scraper: `fetch_reviews_page` (one batchexecute POST per page to the `playstore.reviews_url` template with RPC id `playstore.reviews_rpc_id`, through `requests` with TLS verification and `global.timeout`; raises `PlayReviewsError` on failure), `parse_reviews_response` (also raises `PlayReviewsError` for a review without a non-empty string `reviewId`, an int `score` from 1 to 5 and an int epoch `at`, which every live review carried), `review_from_item` (google-play-scraper 1.2.7's payload positions for `reviewId`, `userName`, `score`, `content`, `at`, `thumbsUpCount`, `replyContent`, `repliedAt`, `reviewCreatedVersion`), `PlayPage` (`reviews`, `next_token`) and `play_reviews_settings` / `PlayReviewsSettings` |
+| `playstore_reviews.py` | The one Play reviews client, shared by `PlayStoreCrawler`, the backfill and the contract check (issue #133), replacing google-play-scraper: `fetch_reviews_page` (one batchexecute POST per page to the `playstore.reviews_url` template with RPC id `playstore.reviews_rpc_id`, through `requests` with TLS verification and `global.timeout`; raises `PlayReviewsError` on failure, as its subclass `PlayRequestError` when no answer could be read: retries run out, a TLS failure, any other `requests` error; a URL `requests` cannot use stays `PlayReviewsError`; transport errors are named by `_exception_classes` only), `parse_reviews_response` (also raises `PlayReviewsError` for a review without a non-empty string `reviewId`, an int `score` from 1 to 5 and an int epoch `at`, which every live review carried), `review_from_item` (google-play-scraper 1.2.7's payload positions for `reviewId`, `userName`, `score`, `content`, `at`, `thumbsUpCount`, `replyContent`, `repliedAt`, `reviewCreatedVersion`), `PlayPage` (`reviews`, `next_token`) and `play_reviews_settings` / `PlayReviewsSettings` |
+| `play_contract_check.py` | Opt-in live check of the Play answer (issue #137). `check_contract` requests the first page (newest first) of each `playstore.contract_check.apps` app once through `fetch_reviews_page`, waiting `global.delay_between_requests` between apps, and `check_app` / `check_reviews` give each app `ok`, `drift` or `inconclusive`. `PlayRequestError` is `inconclusive`. `drift` is any other `PlayReviewsError`, an empty first page, a full first page (`page_size` reviews) without a next-page token, a review whose `at` the client could not convert (for example a switch to milliseconds), a page that is not newest first (compared as instants, so the repeated hour of a DST change is no drift), an optional value of the wrong type (`OPTIONAL_FIELD_TYPES`), a field filled less often than `min_filled_ratio`, a reply without its time or the reverse, and a `reply_apps` app replying less often than `min_reply_ratio` among reviews older than `reply_min_age_days`; with no review that old the reply ratio goes to the app's `skipped` list instead. `ContractReport.status` lets `drift` win over `inconclusive`. A client error is reported as its type and message, which never quote the answer. Settings come from `contract_check_settings` / `load_settings` with no coded defaults, and a value the check cannot use raises `ValueError` before any request. Entry point: `scripts/check_play_contract.py`; runbook below |
 | `unified_crawler.py` | `UnifiedCrawler(config_path, stores)`: runs the chosen stores in order (`CRAWL_STORE_CHOICES`: `appstore`, `playstore`, `all` = App Store then Play) and returns one `StoreCrawlSummary` each. A store's crawler is built and run inside its own `try`, so its exception becomes that store's `failure` and the next store still runs. Deliberately **not** a `BaseCrawler` subclass |
 | `appstore_rss.py` | The one App Store RSS reader, shared by `AppStoreCrawler` and the backfill (issue #127): `read_feed` (URL from the `reviews_rss_url` template; reads up to `pages` without stopping at an empty page; `on_page` may stop it; a failed request ends it with `error` naming the page), `appstore_review_entries` (keeps entries with `im:rating`, dropping the app-metadata entry), `appstore_app_name`, `appstore_feed_complete`, `FeedRead` (`fetched`, `empty_pages`, `feed_empty`) and `read_outcome` (`error` / `feed_empty` / `gap` / `ok`) |
 | `crawl_outcome.py` | Crawl outcome types: the `OUTCOME_*` constants, `AppCrawlResult` (per app: `outcome`, `fetched`, `new`, `detail`), `StoreCrawlSummary` (per store: `apps`, `storage_path`, `failure`, `warnings`, `as_dict`) and `playstore_failure` |
@@ -56,7 +60,8 @@ None.
   change a field or the page handling there, not in a copy. The
   backfill calls them on the classes without an instance, because constructing a store crawler
   creates the `output.base_directory` folders (`BaseCrawler.__init__`) and a `DatabaseConnector`.
-  Likewise both Play readers go through `playstore_reviews.fetch_reviews_page`, and the positions
+  Likewise all three Play readers (the crawler, the backfill and the contract check) go through
+  `playstore_reviews.fetch_reviews_page`, and the positions
   inside Play's review arrays live once, in `playstore_reviews.review_from_item`.
 - The App Store RSS can answer 200 with no entries for pages inside the range (on 2026-11-26 one
   app returned pages 1-2 and 5-10 empty and 3-4 full; a full local dry-run that day got 325
@@ -91,6 +96,18 @@ None.
   `score` from 1 to 5 or an int epoch `at` (every live review had all three, so their positions
   moved; the error names the item, the field and its type, never the value) raise
   `PlayReviewsError`, so a failure never looks like the end of the feed or a page of empty reviews.
+  No message quotes the response, because once positions move any part of it can be review text or
+  a user name: a body without the `)]}'` prefix is described by its length, an entry without a
+  payload by its element count and the type of its payload slot, and a json error by its position.
+  A transport error is named by its exception classes only (`_exception_classes`, for example
+  `ConnectionError(ProtocolError(BadStatusLine))`), because a requests or urllib3 repr can carry
+  received bytes such as a status line, a chunk-size line or a redirect target.
+  When no answer was read at all (the retried failures once retries run out, a TLS failure, any
+  other `requests` error) it is the subclass `PlayRequestError`; the crawler and the backfill catch
+  the base class and treat both alike, and only the contract check tells them apart. A URL
+  `requests` cannot use (`InvalidSchema`, `MissingSchema`, `InvalidURL`, from the configured
+  `playstore.reviews_url` or a redirect) is plain `PlayReviewsError`, raised at once: running again
+  gives the same answer.
   No live PlayGatewayError answer has been captured, so its name is matched anywhere in a body, but
   a body with a payload is read as a page: review text can quote the name. The end is a page whose
   payload `[-2]` is null, so it has no next-page token. Play answers an app with no reviews, and an
@@ -122,6 +139,85 @@ None.
   that app only, is logged with `logger.exception`, and becomes an `error` row with every
   target unverified (`try/except → rollback` per app, as `src/AGENTS.md` prescribes). Apps
   committed earlier stay committed; the script then exits 1.
+- Play contract check (issue #137): `scripts/check_play_contract.py` sends one first-page request
+  per app in `playstore.contract_check.apps` (more only when a transient failure is retried) to the
+  live store, prints one JSON line (`status`, and per app `reviews`, `filled`, `filled_ratio`,
+  `failures`, `skipped`) as the last line of stdout, after the INFO log lines that the logging
+  config's console handler also writes there (as for `crawl_reviews.py`), and exits `0` (holds),
+  `1` (drift), `2` (usage: a bad argument, a config file that is missing or not YAML, or a
+  `playstore.contract_check` or `global.delay_between_requests` value it cannot use; nothing is
+  requested) or `3` (no answer read). Neither its output nor its logs carry review text, user
+  names or raw bodies: counts, ratios, field, type and exception class names only. Proposed cadence, not set up anywhere: weekly, before a release, and whenever a Play
+  crawl looks wrong (for example `app_version` or `reply_comment` suddenly empty for every review).
+  What to compare for each failure:
+  - `PlayRequestError: ...` (`inconclusive`, exit 3): no answer, so nothing is known about the
+    format. Run again later. A persisting HTTP 429 means wait longer; a TLS failure points at the
+    host's clock, CA store or proxy, not at Play. `... last: PlayGatewayError` is retried as
+    throttling, as google-play-scraper 1.2.7 did, but Play did answer: if it persists across runs,
+    treat it as possible drift and capture a body (below), since no live PlayGatewayError answer
+    has been seen.
+  - `PlayReviewsError: unusable request or redirect URL: <class>` (exit 1): fix
+    `playstore.reviews_url` (scheme, host); if the configured URL is fine, Play redirected to a
+    URL `requests` cannot follow, so compare the endpoint with what the Play web page uses now.
+  - `PlayReviewsError: HTTP <4xx>`: Play rejected the request. Compare the request with what the
+    Play web page sends now: `playstore.reviews_url`, `playstore.reviews_rpc_id`, and the `f.req`
+    layout built by `request_form` (`_QUERY_KIND`, `_SORT_NEWEST`, `_FILTER_SLOTS`,
+    `_APP_ID_KIND`, `_RPC_MODE`).
+  - `PlayReviewsError: response does not start with ...`, `no wrb.fr ... entry`, `... answered
+    without a payload`: the envelope moved. Compare `_RESPONSE_PREFIX`, `_RESPONSE_ENTRY` and the
+    entry layout `["wrb.fr", rpc id, payload, ...]` in `parse_reviews_response`. These messages
+    give only the body's length or the entry's element count and payload slot type, never its
+    text, so capture a body (below) to see it.
+  - `PlayReviewsError: malformed ... payload: reviews <type>` / `token slot <type>` /
+    `token <type>` / a JSON or index error: the payload moved. Compare its decoding and payload
+    `[0]` (the review list) and `[-2][-1]` (the next-page token) in `parse_reviews_response`.
+  - `PlayReviewsError: malformed ... payload: item <n> <field> is <type>, expected ...`: a required
+    field moved. Compare its `_REVIEW_FIELDS` position (`reviewId`, `score`, `at`).
+  - `the first page has no reviews`: open the app's store page. If the app is gone, take it out of
+    the check's `apps`; if it still has reviews, the review list moved (payload `[0]`).
+  - `a full first page came without a next-page token`: the token slot moved (payload `[-2][-1]`
+    in `parse_reviews_response`); the crawler and the backfill would stop after one page without
+    an error. An app with exactly `page_size` reviews also gets this; catalog apps have thousands.
+  - `at: <n> of <m> reviews have a time the client could not convert`: the raw `at` is still an
+    int (the client checks only that) but `datetime.fromtimestamp` rejects it, so its unit or its
+    position moved (`_REVIEW_FIELDS['at']`, epoch seconds). Milliseconds give a year far past 9999.
+    The crawler and the backfill read `at` from the same place.
+  - `at: <n> of <m> reviews are newer than the review before them, ...`: the page is not newest
+    first, so the sort value in `request_form` (`_SORT_NEWEST`) or the `at` position moved. The
+    backfill's stop rule depends on newest first.
+  - `<field>: <n> of <m> values are <type>, expected <type>`: that field's `_REVIEW_FIELDS`
+    position now holds something else.
+  - `<field>: filled in <n> of <m> reviews, below the minimum ratio <r>`: that field's
+    `_REVIEW_FIELDS` position most likely moved and reads None. If it is only a little below, the
+    store's data may have shifted instead; measure again before lowering `min_filled_ratio`.
+  - `replyContent/repliedAt: ... carry only one of the two`: the positions inside `[7]` moved
+    (`replyContent` `(7, 1)`, `repliedAt` `(7, 2, 0)`).
+  - `replyContent: <n> of <m> reviews older than <d> days replied, below the minimum ratio <r> for a
+    reply app`: `[7]` moved, or the bank stopped replying; check replies on its store page before
+    changing `reply_apps`. Only reviews older than `reply_min_age_days` count, since replies come
+    days later; `skipped: replyContent ratio: no review older than <d> days ...` means the first
+    page held only newer reviews (a burst of reviews), so the ratio was not judged on that run.
+  The messages already name what moved. A body is for the next step, comparing positions: decode
+  the `wrb.fr` payload and set its review arrays against `_REVIEW_FIELDS`, payload `[0]` and
+  `[-2][-1]`. It holds real users' reviews and names, so capture it into a file only you can read,
+  outside the work tree (so it cannot be committed), never paste it into an issue or PR, and
+  delete it in the same session. Run this in a subshell or a fresh terminal, since it sets the
+  umask:
+  ```bash
+  umask 077                                  # the file is readable by you only
+  body=$(mktemp)                             # under $TMPDIR, else /tmp; never in the work tree
+  PYTHONPATH=. uv run python - com.kbstar.kbbank > "$body" <<'EOF'
+  import sys, requests, yaml
+  from src.crawlers.playstore_reviews import play_reviews_settings, request_form
+  config = yaml.safe_load(open('config/crawler_config.yml', encoding='utf-8'))
+  s = play_reviews_settings(config)
+  url = s.url_template.format(language=s.language, country=s.country)
+  form = request_form(sys.argv[1], config['playstore']['contract_check']['page_size'], None, s.rpc_id)
+  print(requests.post(url, data=form, timeout=s.timeout_seconds).text, end='')
+  EOF
+  # compare the review arrays in "$body" with _REVIEW_FIELDS and the payload layout here, then
+  rm -f "$body"
+  ```
 - Logs in this package are Korean and use emoji markers (🍎 / 🤖 / ✅ / ❌); match that style.
 
 ### Testing Requirements
@@ -142,9 +238,14 @@ each store's `app_version` mapping into Bronze. `tests/test_playstore_reviews.py
 client over real HTTP against the local `play_reviews_server` (first, next, last and empty page,
 HTTP errors, HTTP 429 / 5xx, dropped-connection and PlayGatewayError retries, the linear backoff, a
 review quoting the PlayGatewayError name read at once, a TLS failure raised at once, timeout,
-malformed bodies, reviews missing a required field or shifted by one position, a bad token, field
-extraction with and without reply and version, and the default TLS context left alone on import,
-checked in a fresh interpreter) and `PlayStoreCrawler.run` over it (every app empty or failing fails
+malformed bodies, reviews missing a required field or shifted by one position, a bad token, which
+failures raise `PlayRequestError` and which stay plain `PlayReviewsError` (a URL `requests`
+cannot use among the latter), error messages that never quote the body, transport errors named by
+class only against `raw_answer_server` (a bad status line, a bad or out-of-step chunk-size line, a
+503 or 404 with a body, a redirect loop or to another scheme, a PlayGatewayError body), field
+extraction with
+and without reply and version, and the default TLS context left alone on import, checked in a
+fresh interpreter) and `PlayStoreCrawler.run` over it (every app empty or failing fails
 the store, one failed app is a warning, a review whose positions moved makes its app an error, a
 page without reviews but with a token ends its app as an error, a later page failing keeps the
 earlier reviews into Bronze, paging up to `reviews_per_app`, reviews into Bronze through a real
@@ -153,7 +254,22 @@ MinIO bucket with the catalog app name kept).
 `fetch_playstore_versions` and `backfill_app_versions` run over real HTTP against the local
 `appstore_rss_server` and `play_reviews_server` (conftest) and against committed rows
 (`backfill_db`); Play paging decisions are also covered on their own through `scan_play_page`.
-`tests/test_backfill_app_version_cli.py` covers the script. `tests/conftest.py` still defines
+`tests/test_backfill_app_version_cli.py` covers the script.
+`tests/test_play_contract_check.py` covers the contract check against the local
+`play_reviews_server` through `play_contract_config` (a full page, each `min_filled_ratio` field at
+and just below its minimum with the exact ratio, a moved and a wrongly typed optional field, a
+reply without its time and the reverse, a full page with and without a next-page token, a time
+the client cannot convert, a page that is not newest first and one that is newest first across a
+DST change, the reply ratio over reviews older than `reply_min_age_days` and its
+skip on a page of new reviews, an empty page, a moved required field, HTTP 404, no answer after
+the retries, the drift / inconclusive / ok precedence, the wait between apps only, and every
+setting value it rejects or accepts at the edge). Review times in these tests are relative to the
+current time, except the DST case's fixed instants around the 2026-11-01 New York change, which
+no age rule reads, so no test depends on the date. `tests/test_check_play_contract_cli.py` covers the
+script's exit codes 0/1/2/3 (2 also for a null block, a missing file and a YAML error, 1 for an
+unusable URL) and that its output and DEBUG logs carry no review text, user name or raw body, also
+for an unpaired reply, a body without the prefix, reviews inline in the entry and transport
+failures from `raw_answer_server`. No test runs the check against the live store. `tests/conftest.py` still defines
 `mock_appstore_api`, but no test uses it, and it cannot run: it depends on the `requests_mock`
 fixture of the requests-mock plugin, which is in neither `pyproject.toml` nor `uv.lock`. Using it
 means adding that dev dependency first.
@@ -162,7 +278,8 @@ means adding that dev dependency first.
 PYTHONPATH=. uv run pytest tests/test_crawler_consistency.py tests/test_bronze_loading.py \
   tests/test_app_version_backfill.py tests/test_backfill_app_version_cli.py \
   tests/test_appstore_rss.py tests/test_playstore_reviews.py tests/test_crawl_outcome.py \
-  tests/test_crawl_reviews_cli.py -q
+  tests/test_crawl_reviews_cli.py tests/test_play_contract_check.py \
+  tests/test_check_play_contract_cli.py -q
 ```
 Database-backed tests need the Docker test database, and the re-run and Play Bronze tests the test
 MinIO; start and connect them as described in `tests/AGENTS.md` (Testing Requirements).

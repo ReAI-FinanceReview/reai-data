@@ -24,6 +24,7 @@ from src.crawlers.playstore_crawler import PlayStoreCrawler
 from src.crawlers.playstore_reviews import (
     GATEWAY_ERROR_MARKER,
     PlayPage,
+    PlayRequestError,
     PlayReviewsError,
     fetch_reviews_page,
     parse_reviews_response,
@@ -37,6 +38,10 @@ REVIEWS_PER_APP = CONFIG['playstore']['reviews_per_app']
 APP = 'com.example.bank'
 RPC_ID = CONFIG['playstore']['reviews_rpc_id']
 REQUIRED_ONLY_ITEM = ['only-required', None, 4, None, None, [PLAY_REVIEW_AT]]  # reviewId [0], score [2], at [5][0]
+# ASCII, so a raw body carries them verbatim (json.dumps escapes Korean)
+SECRET_NAME = 'SecretReviewerName'
+SECRET_TEXT = 'secret review text that must not be quoted'
+PREFIX_REPR = repr(PlayReviewsServer.PREFIX.rstrip())  # how the messages name the )]}' prefix
 
 
 @pytest.fixture
@@ -270,6 +275,70 @@ def test_a_review_shifted_by_one_position_raises_without_its_text(
     assert len(play_reviews_server.requests_for(APP)) == 1  # not retried
 
 
+def _entry_body(*entry):
+    return PlayReviewsServer.PREFIX + json.dumps([['wrb.fr', RPC_ID, *entry]])
+
+
+@pytest.mark.parametrize('build', [
+    pytest.param(
+        lambda item: PlayReviewsServer.envelope(RPC_ID, PlayReviewsServer.page_payload([item], None))[
+            len(PlayReviewsServer.PREFIX):
+        ],
+        id='no_prefix',
+    ),
+    pytest.param(lambda item: SECRET_TEXT + json.dumps([item]), id='not_batchexecute'),
+    pytest.param(lambda item: _entry_body([[item]], None, None, None, 'generic'), id='inline_payload'),
+    pytest.param(lambda item: _entry_body({'reviews': [item]}), id='payload_object'),
+    pytest.param(lambda item: _entry_body(None, [item]), id='reviews_after_a_null_payload'),
+    pytest.param(lambda item: PlayReviewsServer.PREFIX + json.dumps([['other', item]])[:-3], id='envelope_cut_short'),
+    pytest.param(lambda item: PlayReviewsServer.envelope(RPC_ID, json.dumps([item])[:-2]), id='payload_cut_short'),
+    pytest.param(
+        lambda item: PlayReviewsServer.envelope(RPC_ID, '["' + SECRET_NAME + '\\x"]'), id='payload_bad_escape'
+    ),
+    pytest.param(lambda item: PlayReviewsServer.envelope(RPC_ID, json.dumps({'r': [item]})), id='payload_json_object'),
+    pytest.param(lambda item: _page_body({'r': [item]}, None), id='reviews_object'),
+    pytest.param(lambda item: _page_body([REQUIRED_ONLY_ITEM], SECRET_TEXT), id='token_slot_text'),
+    pytest.param(lambda item: _page_body([REQUIRED_ONLY_ITEM], [None, [SECRET_TEXT]]), id='token_list'),
+    pytest.param(lambda item: _page_body([[None] + item], None), id='review_shifted'),
+])
+def test_a_malformed_response_message_quotes_nothing_from_the_body(play_review_item, build):
+    """Once positions move any part of a body can be review text or a name (issue #137)."""
+    body = build(play_review_item('r', content=SECRET_TEXT, user_name=SECRET_NAME))
+    assert SECRET_NAME in body or SECRET_TEXT in body
+
+    with pytest.raises(PlayReviewsError) as raised:
+        parse_reviews_response(body, RPC_ID)
+
+    for shown in (str(raised.value), repr(raised.value)):
+        assert SECRET_NAME not in shown and SECRET_TEXT not in shown
+
+
+@pytest.mark.parametrize('body, message', [
+    pytest.param('', f'response does not start with {PREFIX_REPR}: an empty body', id='empty_body'),
+    pytest.param(
+        'not a batchexecute answer', f'response does not start with {PREFIX_REPR}: a body of 25 characters',
+        id='body_without_prefix',
+    ),
+    pytest.param(
+        PlayReviewsServer.envelope(RPC_ID, None, [3]),
+        f'{RPC_ID} answered without a payload: entry of 7 elements, payload slot NoneType', id='bad_token_answer',
+    ),
+    pytest.param(
+        _entry_body(), f'{RPC_ID} answered without a payload: entry of 2 elements, no payload slot',
+        id='entry_too_short',
+    ),
+    pytest.param(
+        _entry_body([[REQUIRED_ONLY_ITEM]]),
+        f'{RPC_ID} answered without a payload: entry of 3 elements, payload slot list', id='inline_payload',
+    ),
+])
+def test_an_unreadable_envelope_is_described_by_its_shape(body, message):
+    with pytest.raises(PlayReviewsError) as raised:
+        parse_reviews_response(body, RPC_ID)
+
+    assert str(raised.value) == message
+
+
 @pytest.mark.parametrize('position, value, message', [
     (0, '', 'reviewId is str'),
     (0, 7, 'reviewId is int'),
@@ -296,6 +365,178 @@ def test_a_bad_continuation_token_raises_instead_of_ending_the_feed(play_reviews
 
     with pytest.raises(PlayReviewsError, match='without a payload'):
         fetch_reviews_page(APP, 10, settings, 'no-such-token')
+
+
+# ========================================
+# B2. NO ANSWER READ: PlayRequestError (issue #137)
+# ========================================
+
+def test_play_request_error_is_a_play_reviews_error():
+    """Callers that catch PlayReviewsError keep catching every failure."""
+    assert issubclass(PlayRequestError, PlayReviewsError)
+
+
+@pytest.mark.parametrize('answer', [
+    pytest.param(PlayAnswer(status=429), id='http_429'),
+    pytest.param(PlayAnswer(status=500), id='http_500'),
+    pytest.param(PlayAnswer(drop=PlayAnswer.BEFORE_ANSWER), id='connection_dropped'),
+    pytest.param(PlayAnswer(drop=PlayAnswer.MID_BODY), id='body_cut_short'),
+    pytest.param(PlayAnswer(body=PlayReviewsServer.gateway_error_body(RPC_ID)), id='play_gateway_error'),
+])
+def test_retries_running_out_raise_play_request_error(play_reviews_server, settings, answer):
+    play_reviews_server.push(APP, *[answer] * (settings.max_retries + 1))
+
+    with pytest.raises(PlayRequestError, match='attempts failed, last: '):
+        fetch_reviews_page(APP, 10, settings)
+
+
+def test_timeouts_running_out_raise_play_request_error(play_reviews_server, settings):
+    quick = replace(settings, timeout_seconds=0.2, max_retries=1)
+    play_reviews_server.push(APP, PlayAnswer(delay=5), PlayAnswer(delay=5))
+
+    with pytest.raises(PlayRequestError, match='last: .*Timeout'):
+        fetch_reviews_page(APP, 10, quick)
+
+
+def test_a_tls_failure_raises_play_request_error(play_reviews_server, settings):
+    https = replace(settings, url_template=settings.url_template.replace('http://', 'https://', 1))
+
+    with pytest.raises(PlayRequestError) as raised:
+        fetch_reviews_page(APP, 10, https)
+    # class names only, following urllib3's MaxRetryError.reason (issue #137)
+    assert str(raised.value) == (
+        'TLS handshake or certificate verification failed: SSLError(MaxRetryError(SSLError(SSLError)))'
+    )
+
+
+def test_another_requests_error_raises_play_request_error(raw_answer_server, settings):
+    """A redirect loop: requests gives up with TooManyRedirects before any page is read."""
+    raw_answer_server.answer = (
+        f'HTTP/1.1 302 Found\r\nLocation: {PlayReviewsServer.PATH}\r\nContent-Length: 0\r\n'
+        'Connection: close\r\n\r\n'
+    ).encode()
+    looping = replace(settings, url_template=raw_answer_server.url_template)
+
+    with pytest.raises(PlayRequestError) as raised:
+        fetch_reviews_page(APP, 10, looping)
+    assert str(raised.value) == 'request failed: TooManyRedirects'
+
+
+@pytest.mark.parametrize('break_url, error', [
+    pytest.param(lambda url: url.replace('http://', 'unsupported://', 1), 'InvalidSchema', id='unknown_scheme'),
+    pytest.param(lambda url: url.split('/', 3)[3], 'MissingSchema', id='no_scheme'),
+    pytest.param(lambda url: url.replace('http://127.0.0.1', 'http://', 1), 'InvalidURL', id='no_host'),
+])
+def test_a_url_requests_cannot_use_is_a_plain_play_reviews_error_at_once(
+    play_reviews_server, settings, break_url, error
+):
+    """A configured URL with a typo: running again later cannot help, so it is not PlayRequestError."""
+    unusable = replace(settings, url_template=break_url(settings.url_template))
+
+    with pytest.raises(PlayReviewsError) as raised:
+        fetch_reviews_page(APP, 10, unusable)
+    assert type(raised.value) is PlayReviewsError
+    assert str(raised.value) == f'unusable request or redirect URL: {error}'
+    assert play_reviews_server.connections == 0
+
+
+# ========================================
+# B3. TRANSPORT ERRORS NAME CLASSES, NEVER RECEIVED BYTES (issue #137)
+# ========================================
+
+CHUNKED = 'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n'
+SECRET_BODY = PlayReviewsServer.PREFIX + json.dumps([[SECRET_NAME, SECRET_TEXT]])
+
+
+@pytest.mark.parametrize('answer, error', [
+    pytest.param(
+        f'{SECRET_NAME} wrote {SECRET_TEXT}\r\n\r\n', 'ConnectionError(ProtocolError(BadStatusLine))',
+        id='bad_status_line',
+    ),
+    pytest.param(
+        CHUNKED + f'{SECRET_NAME} {SECRET_TEXT}\r\n', 'ChunkedEncodingError(ProtocolError(InvalidChunkLength))',
+        id='bad_chunk_size_line',
+    ),
+    pytest.param(  # the chunk size says 5, so the next line of the body is read as a chunk size
+        CHUNKED + "5\r\n)]}'\n\r\n" + f'["{SECRET_NAME}","{SECRET_TEXT}"]\r\n0\r\n\r\n',
+        'ChunkedEncodingError(ProtocolError(InvalidChunkLength))', id='chunk_size_out_of_step',
+    ),
+    pytest.param(
+        f'HTTP/1.1 503 Service Unavailable\r\nContent-Length: {len(SECRET_BODY)}\r\n\r\n{SECRET_BODY}', 'HTTP 503',
+        id='http_503_with_a_body',
+    ),
+])
+def test_a_retried_transport_failure_names_classes_never_received_bytes(
+    raw_answer_server, settings, play_logs, answer, error
+):
+    """The message and every retry warning carry class names only (issue #137)."""
+    raw_answer_server.answer = answer.encode()
+    attempts = settings.max_retries + 1
+
+    with pytest.raises(PlayRequestError) as raised:
+        fetch_reviews_page(APP, 10, replace(settings, url_template=raw_answer_server.url_template))
+
+    assert str(raised.value) == f'{attempts} attempts failed, last: {error}'
+    assert raw_answer_server.connections == attempts
+    assert play_logs.text.count(f': {error}\n') == settings.max_retries  # one warning per retry
+    for shown in (str(raised.value), repr(raised.value), play_logs.text):
+        assert SECRET_NAME not in shown and SECRET_TEXT not in shown
+
+
+@pytest.mark.parametrize('answer, message', [
+    pytest.param(
+        f'HTTP/1.1 404 Not Found\r\nContent-Length: {len(SECRET_BODY)}\r\n\r\n{SECRET_BODY}', 'HTTP 404',
+        id='http_404_with_a_body',
+    ),
+    pytest.param(
+        f'HTTP/1.1 302 Found\r\nLocation: gopher://x/{SECRET_NAME}{SECRET_TEXT}\r\nContent-Length: 0\r\n\r\n',
+        'unusable request or redirect URL: InvalidSchema', id='redirect_to_another_scheme',
+    ),
+])
+def test_an_answer_raised_at_once_names_no_received_bytes(
+    raw_answer_server, settings, play_logs, answer, message
+):
+    raw_answer_server.answer = answer.encode()
+
+    with pytest.raises(PlayReviewsError) as raised:
+        fetch_reviews_page(APP, 10, replace(settings, url_template=raw_answer_server.url_template))
+
+    assert (type(raised.value), str(raised.value)) == (PlayReviewsError, message)
+    assert raw_answer_server.connections == 1
+    assert play_logs.records  # urllib3's DEBUG records: the logs were read, not skipped
+    for shown in (str(raised.value), repr(raised.value), play_logs.text):
+        assert SECRET_NAME not in shown and SECRET_TEXT not in shown
+
+
+def test_a_play_gateway_error_retry_message_quotes_nothing(play_reviews_server, settings, play_logs):
+    detail = [[f'type.googleapis.com/{GATEWAY_ERROR_MARKER}', [SECRET_NAME, SECRET_TEXT]]]
+    body = PlayReviewsServer.envelope(RPC_ID, None, [8, None, detail])
+    play_reviews_server.push(APP, *[PlayAnswer(body=body)] * (settings.max_retries + 1))
+
+    with pytest.raises(PlayRequestError) as raised:
+        fetch_reviews_page(APP, 10, settings)
+
+    assert str(raised.value) == f'{settings.max_retries + 1} attempts failed, last: PlayGatewayError'
+    assert play_logs.text.count(': PlayGatewayError\n') == settings.max_retries  # one warning per retry
+    for shown in (str(raised.value), play_logs.text):
+        assert SECRET_NAME not in shown and SECRET_TEXT not in shown
+
+
+@pytest.mark.parametrize('answer', [
+    pytest.param(PlayAnswer(status=404), id='http_404'),
+    pytest.param(PlayAnswer(status=400), id='http_400'),
+    pytest.param(PlayAnswer(body='not a batchexecute answer'), id='no_prefix'),
+    pytest.param(PlayAnswer(body=PlayReviewsServer.envelope(RPC_ID, None, [3])), id='entry_without_payload'),
+    pytest.param(PlayAnswer(body=_page_body([REQUIRED_ONLY_ITEM], [None, 123])), id='token_int'),
+    pytest.param(PlayAnswer(body=_page_body([[None] + REQUIRED_ONLY_ITEM], None)), id='required_field_moved'),
+])
+def test_an_answer_that_does_not_fit_stays_a_plain_play_reviews_error(play_reviews_server, settings, answer):
+    """Play answered, so the request or response format may have moved: not PlayRequestError."""
+    play_reviews_server.push(APP, answer)
+
+    with pytest.raises(PlayReviewsError) as raised:
+        fetch_reviews_page(APP, 10, settings)
+    assert type(raised.value) is PlayReviewsError
 
 
 # ========================================

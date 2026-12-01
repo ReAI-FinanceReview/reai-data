@@ -1,7 +1,8 @@
 """Play 스토어 리뷰를 batchexecute로 한 쪽씩 읽는 자체 클라이언트 (Issue #133)
 
-평소 크롤(PlayStoreCrawler._read_reviews)과 app_version 백필(app_version_backfill.fetch_playstore_versions)이
-같은 코드로 읽는다. google-play-scraper 1.2.7의 리뷰 조회(features/reviews.py)를 대신한다.
+평소 크롤(PlayStoreCrawler._read_reviews), app_version 백필(app_version_backfill.fetch_playstore_versions),
+Play 응답 계약 점검(play_contract_check.check_app)이 같은 코드로 읽는다. google-play-scraper 1.2.7의 리뷰
+조회(features/reviews.py)를 대신한다.
 
 - 요청: ``playstore.reviews_url``(언어, 국가를 채운 batchexecute URL)에 ``f.req`` 폼을 POST한다.
   ``f.req``는 RPC id(``playstore.reviews_rpc_id``)와 조회 배열
@@ -12,7 +13,12 @@
 - 요청 한 번이 한 쪽이다. 연결 오류, 본문을 읽다 끊긴 응답, timeout, HTTP 429/5xx, payload 없이
   PlayGatewayError를 담은 응답은 ``playstore.max_retries``번까지 다시 요청한다. 요청이 실패하면
   (재시도 뒤에도 남은 위 오류, TLS 실패, 그 밖의 HTTP 상태, 모양이 깨진 응답) ``PlayReviewsError``를
-  올린다. 피드의 끝(토큰 없음)이나 빈 목록과는 섞이지 않는다.
+  올린다. 피드의 끝(토큰 없음)이나 빈 목록과는 섞이지 않는다. 그중 응답을 하나도 읽지 못한 실패
+  (재시도 뒤에도 남은 위 오류, TLS 실패, 그 밖의 요청 오류)는 하위 클래스 ``PlayRequestError``다.
+  requests가 쓸 수 없는 URL(scheme이나 host가 잘못된 설정, 그런 곳으로의 redirect)은 다시 해도 같으므로
+  바로 ``PlayReviewsError``다.
+- 오류 메시지는 응답 내용을 옮기지 않는다. 파싱 오류는 길이, 위치, 타입 이름만, 전송 오류는 예외 클래스
+  이름의 연쇄(``_exception_classes``)만 적는다. 위치가 바뀌면 응답의 어느 부분이든 리뷰 본문이나 이름일 수 있다.
 - TLS는 requests가 검증하고, 프로세스의 기본 TLS 컨텍스트는 건드리지 않는다.
 """
 
@@ -59,6 +65,14 @@ _TIMESTAMP_FIELDS = ('at', 'repliedAt')
 
 class PlayReviewsError(Exception):
     """A Play reviews request failed; never the end of the feed, which is a page without a token."""
+
+
+class PlayRequestError(PlayReviewsError):
+    """No answer could be read: transient failures left after the retries (a PlayGatewayError answer
+    among them, treated as throttling as google-play-scraper 1.2.7 did), a TLS failure, or another
+    ``requests`` error. An HTTP 4xx other than 429, a body that does not parse and a URL ``requests``
+    cannot use stay ``PlayReviewsError``: Play answered, and the answer may mean the request or
+    response format moved, or the configured URL is wrong."""
 
 
 @dataclass(frozen=True)
@@ -156,9 +170,15 @@ def review_from_item(item: Any) -> Dict[str, Any]:
 
 
 def parse_reviews_response(text: str, rpc_id: str) -> PlayPage:
-    """Read one batchexecute response body; a body of any other shape raises ``PlayReviewsError``."""
+    """Read one batchexecute response body; a body of any other shape raises ``PlayReviewsError``.
+
+    The messages state the shape only (lengths, positions, type names) and never quote the body:
+    once positions move, any part of it can be review text or a user name. The json errors they
+    carry name a position, not the text there.
+    """
     if not text.startswith(_RESPONSE_PREFIX):
-        raise PlayReviewsError(f'response does not start with {_RESPONSE_PREFIX!r}: {text[:80]!r}')
+        size = f'a body of {len(text)} characters' if text else 'an empty body'
+        raise PlayReviewsError(f'response does not start with {_RESPONSE_PREFIX!r}: {size}')
     try:
         envelope = json.loads(text[len(_RESPONSE_PREFIX):])
         entry = next(
@@ -169,7 +189,8 @@ def parse_reviews_response(text: str, rpc_id: str) -> PlayPage:
         raise PlayReviewsError(f'no {_RESPONSE_ENTRY} {rpc_id} entry in the response: {exc!r}') from exc
     if len(entry) < 3 or not isinstance(entry[2], str):
         # Seen with a bad continuation token: ["wrb.fr", rpc_id, null, null, null, [3], "generic"].
-        raise PlayReviewsError(f'{rpc_id} answered without a payload: {entry!r}')
+        slot = f'payload slot {type(entry[2]).__name__}' if len(entry) > 2 else 'no payload slot'
+        raise PlayReviewsError(f'{rpc_id} answered without a payload: entry of {len(entry)} elements, {slot}')
     try:
         payload = json.loads(entry[2])
         items = payload[0]
@@ -211,12 +232,43 @@ def _has_payload(text: str, rpc_id: str) -> bool:
         return False
 
 
+# URL errors from requests: a configured URL (or a redirect target) it cannot use. Retrying or
+# running again later gives the same answer, so they are not PlayRequestError.
+_URL_ERRORS = (
+    requests.exceptions.InvalidSchema, requests.exceptions.MissingSchema, requests.exceptions.InvalidURL,
+)
+
+
+def _exception_classes(exc: BaseException) -> str:
+    """``exc``'s class and the classes it wraps (its exception args, then urllib3's ``reason``), as
+    ``ConnectionError(ProtocolError(BadStatusLine))``.
+
+    Never ``str`` or ``repr``: a requests or urllib3 error can carry the bytes it received, such as
+    a status line, a chunk-size line or a redirect target, and those can be review text.
+    """
+    names = []
+    seen = set()
+    current: Optional[BaseException] = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        names.append(type(current).__name__)
+        inner = [arg for arg in current.args if isinstance(arg, BaseException)]
+        inner.append(getattr(current, 'reason', None))
+        current = next((wrapped for wrapped in inner if isinstance(wrapped, BaseException)), None)
+    return '('.join(names) + ')' * (len(names) - 1)
+
+
 def _post(url: str, form: Dict[str, str], settings: PlayReviewsSettings) -> str:
     """POST with TLS verification and the timeout, retrying transient failures with linear backoff.
 
     Retried: connection errors, a connection dropped while the body is read, timeouts, HTTP 429
     and 5xx, and a body without a payload that carries PlayGatewayError. A TLS failure (certificate
     verification or handshake) and any other HTTP error status are raised at once.
+
+    Raises ``PlayRequestError`` when no answer could be read (the retried failures once retries run
+    out, a TLS failure, any other ``requests`` error) and ``PlayReviewsError`` for any other HTTP
+    error status and for a URL requests cannot use (``_URL_ERRORS``), raised at once. A transport
+    error is described by ``_exception_classes`` only.
     """
     attempts = settings.max_retries + 1
     failure: Optional[str] = None
@@ -229,12 +281,16 @@ def _post(url: str, form: Dict[str, str], settings: PlayReviewsSettings) -> str:
             response = requests.post(url, data=form, timeout=settings.timeout_seconds, verify=True)
         except requests.exceptions.SSLError as exc:
             # A ConnectionError subclass, but a certificate or handshake failure is not transient.
-            raise PlayReviewsError(f'TLS handshake or certificate verification failed: {exc!r}') from exc
+            raise PlayRequestError(
+                f'TLS handshake or certificate verification failed: {_exception_classes(exc)}'
+            ) from exc
         except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError) as exc:
-            failure, cause = repr(exc), exc
+            failure, cause = _exception_classes(exc), exc
             continue
+        except _URL_ERRORS as exc:
+            raise PlayReviewsError(f'unusable request or redirect URL: {_exception_classes(exc)}') from exc
         except requests.RequestException as exc:
-            raise PlayReviewsError(f'request failed: {exc!r}') from exc
+            raise PlayRequestError(f'request failed: {_exception_classes(exc)}') from exc
         status = response.status_code
         if status == HTTPStatus.TOO_MANY_REQUESTS or status >= HTTPStatus.INTERNAL_SERVER_ERROR:
             failure, cause = f'HTTP {status}', None
@@ -250,7 +306,7 @@ def _post(url: str, form: Dict[str, str], settings: PlayReviewsSettings) -> str:
             failure, cause = 'PlayGatewayError', None
             continue
         return response.text
-    raise PlayReviewsError(f'{attempts} attempts failed, last: {failure}') from cause
+    raise PlayRequestError(f'{attempts} attempts failed, last: {failure}') from cause
 
 
 def fetch_reviews_page(
@@ -258,7 +314,8 @@ def fetch_reviews_page(
 ) -> PlayPage:
     """Request one page of up to ``count`` newest reviews: the first page, or the one ``token`` names.
 
-    Raises ``PlayReviewsError`` when the request fails or the response cannot be read.
+    Raises ``PlayReviewsError`` when the request fails or the response cannot be read, as its
+    subclass ``PlayRequestError`` when no answer could be read at all.
     """
     url = settings.url_template.format(language=settings.language, country=settings.country)
     text = _post(url, request_form(app_id, count, token, settings.rpc_id), settings)

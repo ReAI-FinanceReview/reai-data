@@ -23,7 +23,7 @@ playstore:
   country: "kr"                    # 국가 코드
   reviews_per_app: 10              # 앱당 리뷰 수 (테스트용)
   sort_order: "newest"             # 정렬 순서
-  # 아래 넷은 리뷰 클라이언트(src/crawlers/playstore_reviews.py)를 쓰는 PlayStoreCrawler 와 app_version 백필이 함께 읽고, 코드 기본값은 없음.
+  # 아래 넷은 리뷰 클라이언트(src/crawlers/playstore_reviews.py)를 쓰는 PlayStoreCrawler, app_version 백필, Play 응답 계약 점검이 함께 읽고, 코드 기본값은 없음.
   # 요청 timeout 은 global.timeout 을 따름
   reviews_url: "https://play.google.com/_/PlayStoreUi/data/batchexecute?hl={language}&gl={country}"  # 리뷰 조회 batchexecute 엔드포인트
   reviews_rpc_id: "oCPfdb"         # 리뷰 목록 RPC id (f.req 본문에 들어감)
@@ -34,6 +34,26 @@ playstore:
   # app_version 백필(scripts/backfill_app_version.py) 전용. 평소 수집에는 쓰지 않고 코드 기본값도 없음
   backfill_page_size: 200          # 요청 1회(continuation token 1쪽)에 받는 리뷰 수
   backfill_max_reviews_per_app: 3000  # 앱당 조회 상한. 조회한 리뷰 수가 이 값에 닿으면 cap_reached 로 멈춤
+  # Play 응답 계약 점검(scripts/check_play_contract.py) 전용. 평소 수집과 백필에는 쓰지 않고 코드 기본값도 없음.
+  # 기준값은 2026-11-29 실측(앱마다 최신 리뷰 100건)으로 정함. KB스타뱅킹: 본문, 작성자 이름, 공감 수 100,
+  # 버전 88, 답변 80. 카카오뱅크: 본문, 작성자 이름, 공감 수 100, 버전 87, 답변 0
+  contract_check:
+    apps:                          # 첫 쪽(최신순)을 한 번씩 받아 보는 카탈로그 앱
+      - com.kbstar.kbbank
+      - com.kakaobank.channel
+    page_size: 100                 # 그 한 번에 받는 리뷰 수
+    min_filled_ratio:              # 필드별 최소 채움 비율: 값이 있고, 문자열이면 비어 있지 않은 리뷰의 비율
+      content: 0.95
+      userName: 0.95
+      thumbsUpCount: 1.0
+      reviewCreatedVersion: 0.5    # 버전이 없는 리뷰가 늘 있음(실측 87~88%)
+    reply_apps:                    # 답변을 꾸준히 다는 앱. 이 앱들만 답변 비율을 봄(카카오뱅크는 답변이 없음)
+      - com.kbstar.kbbank
+    min_reply_ratio: 0.3           # reply_apps 의 최소 답변 비율
+    # 답변 비율은 이 날수보다 오래된 리뷰로만 셈. 답변은 며칠 뒤에 달려서 최신 리뷰로 세면 리뷰가 몰린 날 거짓 drift 가 남
+    # (2026-11-29 KB 실측: 96시간 안 리뷰 0/11건, 최신 25건 0.20, 최신 100건 0.80 답변). 그런 리뷰가 첫 쪽에 없으면
+    # 답변 비율은 판정하지 않고 skipped 에 적음
+    reply_min_age_days: 7
 
 # 출력 설정
 output:

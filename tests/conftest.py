@@ -21,8 +21,11 @@ import tempfile
 import shutil
 import os
 import json
+import logging
 import re
+import socketserver
 import threading
+import time
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -851,6 +854,7 @@ class PlayReviewsServer:
                 request = {
                     'app_id': query[2][0], 'count': paging[0], 'token': paging[2] if len(paging) > 2 else None,
                     'sort': query[1][1], 'rpc_id': rpc_id, 'query': parse_qs(url.query),
+                    'time': time.monotonic(),
                 }
                 play.requests.append(request)
                 queued = play.answers.get(request['app_id'])
@@ -952,6 +956,73 @@ def play_reviews_server(monkeypatch):
     server.close()
 
 
+class RawAnswerServer:
+    """A TCP server on 127.0.0.1 that reads one HTTP request per connection and writes ``answer``
+    back as raw bytes, however malformed, then closes the connection (issue #137).
+
+    It produces the transport failures a well-formed HTTP server cannot: a bad status line, a bad
+    chunk-size line, a redirect that loops or points at another scheme. Tests fill ``answer`` with
+    synthetic data only.
+    """
+
+    def __init__(self):
+        self.answer = b''
+        self.connections = 0
+        raw = self
+
+        class Handler(socketserver.StreamRequestHandler):
+            def handle(self):
+                raw.connections += 1
+                length = 0
+                for line in iter(self.rfile.readline, b''):  # the request line, then the headers
+                    if line in (b'\r\n', b'\n'):
+                        break
+                    name, _, value = line.partition(b':')
+                    if name.strip().lower() == b'content-length':
+                        length = int(value)
+                self.rfile.read(length)
+                self.wfile.write(raw.answer)
+
+        self._server = socketserver.ThreadingTCPServer(('127.0.0.1', 0), Handler)
+        self._server.daemon_threads = True
+        self._thread = threading.Thread(
+            target=self._server.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True
+        )
+        self._thread.start()
+        port = self._server.server_address[1]
+        self.url_template = f'http://127.0.0.1:{port}{PlayReviewsServer.PATH}?hl={{language}}&gl={{country}}'
+
+    def close(self) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+        self._thread.join()
+
+
+@pytest.fixture
+def play_logs(caplog, monkeypatch):
+    """caplog at DEBUG with every Play client, contract check, requests and urllib3 logger enabled.
+
+    alembic/env.py's fileConfig (run by test_db_schema) disables every logger that already exists,
+    as tests/test_appstore_rss.py notes, so in a full run these would drop their records and a
+    no-leak assertion on the logs would pass without reading anything.
+    """
+    for name, logger in list(logging.root.manager.loggerDict.items()):
+        if isinstance(logger, logging.Logger) and name.startswith(('src.crawlers', 'requests', 'urllib3')):
+            monkeypatch.setattr(logger, 'disabled', False)
+    caplog.set_level(logging.DEBUG)
+    return caplog
+
+
+@pytest.fixture
+def raw_answer_server(monkeypatch):
+    """RawAnswerServer for the test; requests to it bypass any configured HTTP proxy."""
+    no_proxy = os.environ.get('NO_PROXY', '')
+    monkeypatch.setenv('NO_PROXY', ','.join(filter(None, [no_proxy, '127.0.0.1'])))
+    server = RawAnswerServer()
+    yield server
+    server.close()
+
+
 def _point_play_at(config: Dict[str, Any], server: PlayReviewsServer) -> None:
     """Send the config's Play requests to ``server`` and retry without waiting."""
     config['playstore']['reviews_url'] = server.url_template
@@ -971,6 +1042,44 @@ def backfill_config(tmp_path, appstore_rss_server, play_reviews_server) -> str:
     path = tmp_path / 'crawler_config.yml'
     path.write_text(yaml.safe_dump(config, allow_unicode=True), encoding='utf-8')
     return str(path)
+
+
+class PlayContractConfig:
+    """config/crawler_config.yml for the Play contract check (issue #137), written to ``path``.
+
+    The Play reviews URL points at ``play_reviews_server`` (so no test reaches the live store) and
+    there is no delay or retry wait. ``playstore.contract_check`` keeps its configured values until
+    set_check changes them.
+    """
+
+    def __init__(self, tmp_path: Path, play_server: PlayReviewsServer):
+        config = yaml.safe_load(
+            (Path(__file__).resolve().parents[1] / 'config' / 'crawler_config.yml').read_text(encoding='utf-8')
+        )
+        config['global']['delay_between_requests'] = 0
+        _point_play_at(config, play_server)
+        self.config = config
+        self.path = str(tmp_path / 'crawler_config.yml')
+        self.set_check()
+
+    @property
+    def check(self) -> Dict[str, Any]:
+        return self.config['playstore']['contract_check']
+
+    def set_check(self, **values: Any) -> None:
+        """Update ``playstore.contract_check`` with ``values`` and rewrite the file."""
+        self.check.update(values)
+        self.write()
+
+    def write(self) -> None:
+        """Rewrite the file from ``config``, after a test changed it directly."""
+        Path(self.path).write_text(yaml.safe_dump(self.config, allow_unicode=True), encoding='utf-8')
+
+
+@pytest.fixture
+def play_contract_config(tmp_path, play_reviews_server) -> PlayContractConfig:
+    """PlayContractConfig pointed at play_reviews_server."""
+    return PlayContractConfig(tmp_path, play_reviews_server)
 
 
 class BackfillDb:
