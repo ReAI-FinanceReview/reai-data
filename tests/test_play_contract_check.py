@@ -471,6 +471,10 @@ def _ratios(**values):
     pytest.param({'min_filled_ratio': _ratios(content=True)}, r'content is True, expected', id='ratio_bool'),
     pytest.param({'min_filled_ratio': _ratios(content=float('nan'))}, r'content is nan, expected', id='ratio_nan'),
     pytest.param(
+        {'min_filled_ratio': _ratios(content=10**309)}, r'content is 10+, expected a number from 0 to 1',
+        id='ratio_int_beyond_float',
+    ),
+    pytest.param(
         {'min_reply_ratio': 2}, r'min_reply_ratio is 2, expected a number from 0 to 1', id='reply_ratio_above_1'
     ),
     pytest.param({'min_reply_ratio': None}, r'min_reply_ratio is None, expected', id='reply_ratio_null'),
@@ -485,6 +489,16 @@ def _ratios(**values):
     pytest.param({'reply_min_age_days': '7'}, r"reply_min_age_days is '7', expected", id='age_text'),
     pytest.param({'reply_min_age_days': True}, r'reply_min_age_days is True, expected', id='age_bool'),
     pytest.param({'reply_min_age_days': float('inf')}, r'reply_min_age_days is inf, expected', id='age_infinite'),
+    pytest.param(
+        {'reply_min_age_days': 10**309},
+        r'reply_min_age_days is 10+, expected a number of at least 0 and at most \d+',
+        id='age_int_beyond_float',
+    ),
+    pytest.param(
+        {'reply_min_age_days': 10**6},
+        r'reply_min_age_days is 1000000, expected a number of at least 0 and at most \d+',
+        id='age_past_the_calendar',
+    ),
 ])
 def test_a_value_the_check_cannot_use_raises_value_error(play_contract_config, check, match):
     """Raised before any request, so the script exits 2 instead of 1 or a silent pass."""
@@ -508,6 +522,7 @@ def test_a_block_that_is_not_a_mapping_raises_value_error(config, match):
     pytest.param({'min_filled_ratio': _ratios(content=0, userName=1)}, id='ratios_at_the_bounds'),
     pytest.param({'min_reply_ratio': 0.0, 'reply_min_age_days': 0}, id='reply_values_at_zero'),
     pytest.param({'page_size': 1}, id='page_size_one'),
+    pytest.param({'reply_min_age_days': 700000}, id='age_far_back_but_still_a_date'),
 ])
 def test_values_at_the_edge_of_their_range_are_accepted(play_contract_config, check):
     settings = _settings(play_contract_config, **check)

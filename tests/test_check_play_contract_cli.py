@@ -169,6 +169,8 @@ def test_exit_2_for_a_bad_argument(cli, play_reviews_server):
         lambda play: play["contract_check"].update(reply_apps=["com.example.typo"]), id="reply_app_not_in_apps"
     ),
     pytest.param(lambda play: play["contract_check"].update(min_reply_ratio="0.3"), id="ratio_text"),
+    pytest.param(lambda play: play["contract_check"].update(min_reply_ratio=10**309), id="ratio_int_beyond_float"),
+    pytest.param(lambda play: play["contract_check"].update(reply_min_age_days=10**6), id="age_past_the_calendar"),
 ])
 def test_exit_2_when_the_config_cannot_drive_the_check(
     cli, play_contract_config, play_reviews_server, capsys, break_config

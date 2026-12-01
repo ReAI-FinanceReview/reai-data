@@ -78,8 +78,14 @@ _CHECK_KEY = 'playstore.contract_check'
 
 
 def _is_number(value: Any) -> bool:
-    """A finite int or float; a bool is not a number here."""
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    """A finite int or float; a bool is not a number here.
+
+    An int is always finite, and ``math.isfinite`` raises ``OverflowError`` for one beyond float
+    range, so only a float goes through it.
+    """
+    if isinstance(value, bool):
+        return False
+    return isinstance(value, int) or (isinstance(value, float) and math.isfinite(value))
 
 
 def _mapping(value: Any, name: str) -> Dict[str, Any]:
@@ -96,7 +102,8 @@ def contract_check_settings(config: Dict[str, Any]) -> ContractCheckSettings:
     an empty app list, a reply app that is not in ``apps``, an empty ``min_filled_ratio`` or one
     naming a field the client does not read, a ratio that is not a number from 0 to 1, a
     ``page_size`` that is not a positive int, a ``reply_min_age_days`` that is not a number of at
-    least 0. Several of them would otherwise make the check pass without checking, or fail only
+    least 0 or reaches back past ``datetime.min`` (the reply cutoff in ``check_reviews`` would
+    overflow). Several of them would otherwise make the check pass without checking, or fail only
     after the live request.
     """
     playstore = _mapping(_mapping(config, 'the config')['playstore'], 'playstore')
@@ -125,9 +132,12 @@ def contract_check_settings(config: Dict[str, Any]) -> ContractCheckSettings:
     if not (isinstance(page_size, int) and not isinstance(page_size, bool) and page_size > 0):
         raise ValueError(f'{_CHECK_KEY}.page_size is {page_size!r}, expected a positive int')
     reply_min_age_days = check['reply_min_age_days']
-    if not (_is_number(reply_min_age_days) and reply_min_age_days >= 0):
+    # check_reviews takes datetime.now() - timedelta(days=reply_min_age_days), which must stay a date.
+    max_days = (datetime.now() - datetime.min).days
+    if not (_is_number(reply_min_age_days) and 0 <= reply_min_age_days <= max_days):
         raise ValueError(
-            f'{_CHECK_KEY}.reply_min_age_days is {reply_min_age_days!r}, expected a number of at least 0'
+            f'{_CHECK_KEY}.reply_min_age_days is {reply_min_age_days!r}, expected a number of at least 0 '
+            f'and at most {max_days}'
         )
     return ContractCheckSettings(
         apps=tuple(apps),
