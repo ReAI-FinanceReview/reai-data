@@ -7,8 +7,9 @@ values, so each case moves a page just past one of them. No request reaches the 
 nothing is mocked.
 """
 import math
+import os
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -338,6 +339,51 @@ def test_a_page_that_is_not_newest_first_drifts(play_contract_config, play_revie
     ]
 
 
+def test_a_time_the_client_cannot_convert_drifts(play_contract_config, play_reviews_server, play_review_item):
+    """The client checks only that the raw ``at`` is an int, so a switch to milliseconds reads as None."""
+    settings = _settings(play_contract_config, apps=[APP])
+    in_milliseconds = [
+        _review(play_review_item, i, replied=False, at=(AGED_AT - i) * 1000) for i in range(REVIEWS)
+    ]
+    play_reviews_server.set_reviews(APP, in_milliseconds)
+
+    result = check_app(APP, settings)
+
+    assert result.status == STATUS_DRIFT
+    assert result.failures == [f'at: {REVIEWS} of {REVIEWS} reviews have a time the client could not convert']
+
+
+@pytest.fixture
+def new_york_time():
+    """Local time in America/New_York, whose clocks went back from 02:00 to 01:00 on 2026-11-01."""
+    previous = os.environ.get('TZ')
+    os.environ['TZ'] = 'America/New_York'
+    time.tzset()
+    try:
+        yield
+    finally:
+        if previous is None:
+            del os.environ['TZ']
+        else:
+            os.environ['TZ'] = previous
+        time.tzset()
+
+
+def test_newest_first_is_judged_on_instants_across_a_dst_change(
+    new_york_time, play_contract_config, play_reviews_server, play_review_item
+):
+    settings = _settings(play_contract_config, apps=[APP])
+    clocks_back = int(datetime(2026, 11, 1, 6, 15, tzinfo=timezone.utc).timestamp())
+    times = [clocks_back - i * 600 for i in range(REVIEWS)]  # newest first, 10 minutes apart
+    wall = [datetime.fromtimestamp(at) for at in times]
+    assert any(later > earlier for earlier, later in zip(wall, wall[1:]))  # local wall time goes back
+    play_reviews_server.set_reviews(APP, [_review(play_review_item, i, at=at) for i, at in enumerate(times)])
+
+    result = check_app(APP, settings)
+
+    assert (result.status, result.failures) == (STATUS_OK, [])
+
+
 # ========================================
 # C. DRIFT OR NO VERDICT FROM THE CLIENT
 # ========================================
@@ -516,6 +562,14 @@ def test_a_value_the_check_cannot_use_raises_value_error(play_contract_config, c
 def test_a_block_that_is_not_a_mapping_raises_value_error(config, match):
     with pytest.raises(ValueError, match=match):
         contract_check_settings(config)
+
+
+@pytest.mark.parametrize('delay', ['slow', -1, float('nan'), float('inf'), True, None])
+def test_a_delay_the_check_cannot_sleep_raises_value_error(play_contract_config, delay):
+    """time.sleep would raise only after the first app's live request."""
+    play_contract_config.config['global']['delay_between_requests'] = delay
+    with pytest.raises(ValueError, match=rf'global.delay_between_requests is {delay!r}, expected a number'):
+        contract_check_settings(play_contract_config.config)
 
 
 @pytest.mark.parametrize('check', [

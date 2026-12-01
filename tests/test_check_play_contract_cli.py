@@ -185,6 +185,18 @@ def test_exit_2_when_the_config_cannot_drive_the_check(
     assert play_reviews_server.requests == []
 
 
+def test_exit_2_when_the_delay_between_apps_cannot_be_slept(cli, play_contract_config, play_reviews_server, capsys):
+    """time.sleep would raise only after the first app's live request."""
+    play_contract_config.config["global"]["delay_between_requests"] = "slow"
+    play_contract_config.write()
+
+    with pytest.raises(SystemExit) as exited:
+        cli.main(["--config", play_contract_config.path])
+    assert exited.value.code == cli.EXIT_USAGE
+    assert "global.delay_between_requests" in capsys.readouterr().err
+    assert play_reviews_server.requests == []
+
+
 @pytest.mark.parametrize("write_config, error", [
     pytest.param(None, "FileNotFoundError", id="missing_file"),
     pytest.param("playstore: [unclosed\n", "ParserError", id="yaml_error"),

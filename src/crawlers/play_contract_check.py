@@ -11,7 +11,10 @@ PlayReviewsError를 올리지만, 선택 필드(본문, 작성자 이름, 공감
 2. 첫 쪽이 비어 있지 않다. 카탈로그 앱의 첫 쪽이 비면 계약 어긋남이거나 내려간 앱이다.
 3. ``page_size``건이 꽉 찬 첫 쪽에는 다음 쪽 토큰이 있다. 토큰 위치(payload ``[-2][-1]``)가 바뀌면
    크롤러와 백필은 오류 없이 첫 쪽에서 멈춘다. 리뷰가 꼭 ``page_size``건뿐인 앱은 여기서 거짓 경보가 난다.
-4. 첫 쪽이 최신순이다. ``at``이 앞 리뷰보다 늦은 리뷰가 없다. 백필의 멈춤 규칙이 최신순에 기댄다.
+4. 모든 리뷰의 ``at``이 시각으로 바뀌었고, 첫 쪽이 최신순이다. 클라이언트는 원래 값이 정수인지만
+   보므로, 단위가 바뀌면(예: 밀리초) 변환에 실패해 None이 된다. 순서는 벽시계 시각이 아니라 순간
+   (``timestamp()``)으로 비교한다. DST가 끝나는 날 되풀이되는 한 시간에서 naive 시각은 거꾸로 간다.
+   ``at``이 앞 리뷰보다 늦은 리뷰가 없어야 한다. 백필의 멈춤 규칙이 최신순에 기댄다.
 5. 값이 있는 선택 필드는 타입이 맞다(OPTIONAL_FIELD_TYPES).
 6. 필드별 채움 비율(값이 있고, 문자열이면 비어 있지 않은 리뷰의 비율)이 ``min_filled_ratio`` 이상이다.
 7. replyContent와 repliedAt은 리뷰마다 둘 다 있거나 둘 다 없다.
@@ -103,8 +106,9 @@ def contract_check_settings(config: Dict[str, Any]) -> ContractCheckSettings:
     naming a field the client does not read, a ratio that is not a number from 0 to 1, a
     ``page_size`` that is not a positive int, a ``reply_min_age_days`` that is not a number of at
     least 0 or reaches back past ``datetime.min`` (the reply cutoff in ``check_reviews`` would
-    overflow). Several of them would otherwise make the check pass without checking, or fail only
-    after the live request.
+    overflow), a ``global.delay_between_requests`` that is not a number of at least 0. Several of
+    them would otherwise make the check pass without checking, or fail only after the live request.
+    The delay has no upper bound: ``time.sleep``'s limit depends on the platform.
     """
     playstore = _mapping(_mapping(config, 'the config')['playstore'], 'playstore')
     check = _mapping(playstore['contract_check'], _CHECK_KEY)
@@ -139,6 +143,9 @@ def contract_check_settings(config: Dict[str, Any]) -> ContractCheckSettings:
             f'{_CHECK_KEY}.reply_min_age_days is {reply_min_age_days!r}, expected a number of at least 0 '
             f'and at most {max_days}'
         )
+    delay_seconds = _mapping(config['global'], 'global')['delay_between_requests']
+    if not (_is_number(delay_seconds) and delay_seconds >= 0):
+        raise ValueError(f'global.delay_between_requests is {delay_seconds!r}, expected a number of at least 0')
     return ContractCheckSettings(
         apps=tuple(apps),
         page_size=page_size,
@@ -146,7 +153,7 @@ def contract_check_settings(config: Dict[str, Any]) -> ContractCheckSettings:
         reply_apps=frozenset(reply_apps),
         min_reply_ratio=ratios['min_reply_ratio'],
         reply_min_age_days=reply_min_age_days,
-        delay_seconds=config['global']['delay_between_requests'],
+        delay_seconds=delay_seconds,
         client=play_reviews_settings(config),
     )
 
@@ -219,7 +226,12 @@ def check_reviews(app_id: str, page: PlayPage, settings: ContractCheckSettings) 
     failures = []
     if total == settings.page_size and page.next_token is None:
         failures.append('a full first page came without a next-page token')
-    times = [review['at'] for review in reviews if review['at'] is not None]
+    unconverted = sum(review['at'] is None for review in reviews)
+    if unconverted:
+        failures.append(f'at: {unconverted} of {total} reviews have a time the client could not convert')
+    # Instants, not naive wall times: fromtimestamp marks the repeated hour of a DST change with fold,
+    # which timestamp() honours and a naive comparison ignores.
+    times = [review['at'].timestamp() for review in reviews if review['at'] is not None]
     newer = sum(later > earlier for earlier, later in zip(times, times[1:]))
     if newer:
         failures.append(
