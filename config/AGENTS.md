@@ -44,7 +44,8 @@ environment variables, and `paths.yml` only references them via `${VARIABLE}` pl
   any alternative config passed with `--config`. `contract_check_settings` also raises
   `ValueError` for a `playstore.contract_check` value it cannot use (a null or wrongly typed block,
   no apps, a reply app not in `apps`, a ratio outside 0-1, a `page_size` that is not a positive
-  int, a `reply_min_age_days` that is negative or reaches back past `datetime.min`), and
+  int, a `reply_min_age_days` that is negative or reaches back past `datetime.min`, a
+  `global.delay_between_requests` that is not a number of at least 0), and
   `scripts/check_play_contract.py` exits 2 for it.
 - `output.*` in `crawler_config.yml` describes the legacy CSV dump path. The production Bronze and
   Silver locations are not configured in this directory: their MinIO object keys are built in code
