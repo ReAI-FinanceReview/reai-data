@@ -71,9 +71,22 @@ Required serving index: `idx_fact_service_aspect_daily_date` on `(date)`.
 |---|---|---:|---|---|---|---|
 | `date` | `DATE` | No | PK member; covered by `idx_fact_service_aspect_daily_date` | UTC reporting date derived from review creation time | `2026-05-01` | Date-range trend filter |
 | `service_id` | `UUID` | No | PK member; FK to `app_service(service_id)` | Logical service identifier | `:service_id` | Service-scoped trend filter |
-| `keyword` | `TEXT` | No | PK member | Extracted aspect keyword | `login` | Keyword label |
+| `keyword` | `TEXT` | No | PK member | Keyword extracted by ABSA: a target noun or an opinion stem / phrase keyword (see below) | `login`, `안되` | Keyword label |
 | `mention_cnt` | `INT` | Yes | Metric | Number of keyword mentions | `37` | Cloud weight / ranking |
 | `avg_sentiment_score` | `FLOAT` | Yes | Metric | Average sentiment score for the keyword | `0.68` | Keyword sentiment trend |
+
+Keywords are not only target nouns. Since #117 (PR #136) the ABSA predicate step adds opinion
+stems (`좋`, `빠르`, `편하`, `느리`) and phrase keywords (`안되`, `안열리`, `안켜지`, `안넘어가`,
+`안뜨`, `안들어가`, `못쓰`, `잘쓰`), because review sentiment exists only as the average of a
+review's keyword rows. They follow the Okt noun keywords of a review. A review without noun
+keywords gets them only when the surface dictionary also finds nothing, and a review analyzed
+without Okt gets none. The change applies to reviews analyzed after it: the pipeline does not
+re-analyze `ANALYZED` reviews, so until older reviews are re-analyzed by hand, the marts mix both
+compositions by analysis time. In a replay over the 687 local reviews, `안되` went from 2 to 138
+mentions (rank 428 to 1) and `좋` from 23 to 80 (rank 25 to 3). The mart carries no column that
+tells a noun from an opinion stem; marking the source so keyword rankings can exclude opinion
+stems is tracked in #138. The aggregator only upserts, so removing keywords from dates that are
+already aggregated also requires deleting those keys before re-aggregating.
 
 ### `fact_category_radar_scores`
 
@@ -90,6 +103,13 @@ Current category allow-list from the aggregator: `USABILITY`, `STABILITY`, `DESI
 | `category_type` | `category_type` enum | No | PK member | Radar category | `USABILITY` | Radar axis |
 | `avg_sentiment_score` | `FLOAT` | Yes | Metric | Average sentiment score for the category | `0.72` | Radar score |
 | `review_cnt` | `INT` | Yes | Metric | Distinct review count contributing to the category | `54` | Sample-size display / confidence hint |
+
+The predicate-step rows described under `fact_service_aspect_daily` count here as well (#117,
+PR #136). Phrase keywords such as `안되` carry `STABILITY` at 0.10, and an opinion stem takes the
+category its stem maps to (`느리` maps to `SPEED`), so both `avg_sentiment_score` and `review_cnt`
+change. In the same local replay the `STABILITY` aspect rows grew from 74 to 227. #138 proposes
+keeping these rows in sentiment averages, including this table, while keyword rankings may
+exclude them.
 
 ### `srv_daily_review_list`
 
@@ -117,7 +137,7 @@ The table is partitioned by `RANGE (date)`.
 | `is_action_required` | `BOOLEAN` | Yes | Covered by partial action index for `true` rows | Whether the review needs action | `true` | Action queue filter |
 | `is_attention_required` | `BOOLEAN` | Yes | Filter/display field | Whether the review needs attention | `false` | Attention queue filter |
 | `assigned_dept` | `TEXT[]` | Yes | Display/filter candidate | Assigned department list, produced by the assigner selected via `DEPT_PRODUCTION_ASSIGNER` (default `rule`) | `{support,product}` | Routing display |
-| `keyword` | `TEXT[]` | Yes | GIN-indexed keyword array | Review keyword array | `{login,crash}` | Keyword filtering/search |
+| `keyword` | `TEXT[]` | Yes | GIN-indexed keyword array | Review keyword array: target nouns and opinion stems / phrase keywords, as in `fact_service_aspect_daily.keyword` | `{login,안되}` | Keyword filtering/search |
 | `confidence` | `FLOAT` | Yes | Metric | Department assignment confidence, from the same assigner as `assigned_dept` | `0.91` | Routing confidence display |
 
 Both assignment columns are populated by a LEFT JOIN against `reviews_assigned`,
@@ -126,6 +146,15 @@ variable (default `rule`). The mart carries no assigner column, so consumers can
 tell which assigner produced a row — switching the variable changes the meaning of
 both columns silently, and NULL means "no assignment from the configured assigner",
 not "assignment failed".
+
+The rule assigner's `confidence` is the number of matched organization keywords divided by the
+number of distinct keywords of the review. Since #117 (PR #136) opinion stems and phrase keywords
+count in that denominator, so the same review scores lower: a review with keywords `모바일` and
+`뱅킹` that matches one organization keyword goes from 0.5 to 0.33 once `안되` is added.
+`assigned_dept` does not change, because organization keywords are nouns. A stored assignment
+keeps the confidence computed when it was made until assignment is re-run with `--reassign`, and
+the mart shows the new value only after its dates are re-aggregated, because the aggregator copies
+`confidence` from `reviews_assigned`.
 
 ## Backend query examples
 
