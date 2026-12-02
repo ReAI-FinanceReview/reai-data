@@ -21,7 +21,7 @@ dependencies = [
     "python-dateutil>=2.9.0.post0",
     "python-dotenv>=1.2.2",
     "pyyaml>=6.0.3",
-    "requests>=2.32.5",
+    "requests>=2.33.0",  # CVE-2026-25645 (#141)
     "scikit-learn>=1.8.0",
     "sentence-transformers>=5.3.0",
     "snorkel>=0.10.0",
@@ -34,4 +34,12 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest>=9.0.2",
+]
+
+[tool.uv]
+# Security floors for transitive deps (#141). Keep them until the minimums of
+# requests, botocore and httpx imply them; CI lock and advisory checks: #144.
+constraint-dependencies = [
+    "certifi>=2026.10.18",  # GHSA-6q48-6c7w-9gw2
+    "urllib3>=2.8.0",  # CVE-2026-44431, -44432, -97687, -97688, -97689
 ]

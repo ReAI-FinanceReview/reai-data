@@ -1,4 +1,4 @@
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-11-28T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-01T00:00:00Z -->
 
 # reai-data
 
@@ -15,7 +15,7 @@ Parquet, while state, index, and analytics tables live in PostgreSQL (pgvector).
 
 | File | Description |
 |------|-------------|
-| `pyproject.toml` | Project metadata and dependencies; requires Python >= 3.12, dev group is `pytest` |
+| `pyproject.toml` | Project metadata and dependencies; requires Python >= 3.12, dev group is `pytest`; `[tool.uv] constraint-dependencies` keeps transitive `urllib3` and `certifi` at or above their advisory fixes (#141) |
 | `uv.lock` | Locked dependency graph; install with `uv sync` (CI uses `uv sync --frozen`) |
 | `.python-version` | Pins the interpreter to 3.12 |
 | `alembic.ini` | Alembic config (`script_location = alembic`, `prepend_sys_path = .`, UTC) |
