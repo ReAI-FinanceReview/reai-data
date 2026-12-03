@@ -114,3 +114,87 @@ jobs:
 
       - name: Run AGENTS.md guard
         run: PYTHONPATH=. uv run pytest tests/test_agents_docs.py
+
+  dependencies:
+    # Neither check needs a database or an installed environment, so they run on their own:
+    # a failure is named for the lock or the advisory, and does not wait on the Postgres service.
+    name: Check dependency lock and advisories
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b
+        with:
+          # The cache key is shared by every job and written once. Saving here would claim it
+          # with a pip-audit-only cache and leave the other jobs without their wheels.
+          enable-cache: false
+
+      - name: Check uv.lock matches pyproject.toml
+        run: uv lock --check
+
+      - name: Export locked requirements
+        run: uv export --frozen --no-hashes --no-emit-project --no-header --no-annotate --format requirements.txt -o "$RUNNER_TEMP/requirements.txt"
+
+      - name: Scan locked requirements for advisories
+        env:
+          # Resolve pip-audit's own dependencies from releases at least 7 days old. Scan step
+          # only: set for the job, it makes `uv lock --check` report the lock as stale.
+          UV_EXCLUDE_NEWER: "7 days"
+        # pip-audit exits 1 on findings and on errors alike; only a finished scan writes the report.
+        # Pin only a pip-audit release at least 7 days old; a newer pin cannot resolve under the cooldown.
+        run: uvx pip-audit==2.10.1 -r "$RUNNER_TEMP/requirements.txt" --no-deps --disable-pip --strict -s osv -f json -o "$RUNNER_TEMP/pip-audit.json" || test -s "$RUNNER_TEMP/pip-audit.json"
+
+      - name: Apply advisory policy
+        env:
+          # Packages that had advisories on main when this gate was added (#144); #145 handles them.
+          # Remove a name when its package is clear (this step fails until you do). Add one only
+          # in its own reviewed change that links an issue. Policy: .github/workflows/AGENTS.md.
+          KNOWN_AFFECTED: >-
+            aiohttp anyio datasets filelock fsspec idna lxml mako multidict nltk pillow pygments
+            pytest sentence-transformers setuptools snorkel torch transformers werkzeug
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import sys
+
+          known = set(os.environ["KNOWN_AFFECTED"].split())
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "pip-audit.json")) as f:
+              report = json.load(f)
+          found = {}
+          for dep in report["dependencies"]:
+              ids = sorted({vuln["id"] for vuln in dep.get("vulns", [])})
+              if ids:
+                  found[dep["name"]] = (dep["version"], ids)
+          blocking = sorted(set(found) - known)
+          stale = sorted(known - set(found))
+          lines = [
+              f"{sum(len(ids) for _, ids in found.values())} advisories in {len(found)} packages;"
+              f" blocking: {', '.join(blocking) or 'none'}; no advisories left: {', '.join(stale) or 'none'}",
+              "",
+              "| Package | Version | Advisories | Policy |",
+              "|---|---|---|---|",
+          ]
+          for name, (version, ids) in sorted(found.items()):
+              policy = "known, #145" if name in known else "**blocking**"
+              lines.append(f"| {name} | {version} | {', '.join(ids)} | {policy} |")
+          text = "\n".join(lines) + "\n"
+          print(text)
+          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary:
+              with open(summary, "a") as f:
+                  f.write(text)
+          for name in blocking:
+              print(f"::error::{name} {found[name][0]} has advisories and is not in KNOWN_AFFECTED")
+          for name in stale:
+              print(f"::error::{name} is in KNOWN_AFFECTED but has no advisories left; remove it")
+          sys.exit(1 if blocking or stale else 0)
+          PY
