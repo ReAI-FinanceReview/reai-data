@@ -24,6 +24,7 @@ import json
 import logging
 import re
 import socketserver
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -813,6 +814,21 @@ class PlayAnswer:
     drop: Optional[str] = None
 
 
+class _HangupQuietHTTPServer(ThreadingHTTPServer):
+    """A ThreadingHTTPServer that prints no traceback when the client closed the connection first.
+
+    A delayed PlayAnswer is written after the client timed out and hung up, so the write fails with
+    BrokenPipeError or ConnectionResetError, which socketserver would print to stderr as
+    "Exception occurred during processing of request" (issue #146). Any other handler error is
+    still printed.
+    """
+
+    def handle_error(self, request, client_address):
+        if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
+            return
+        super().handle_error(request, client_address)
+
+
 class PlayReviewsServer:
     """A real HTTP server on 127.0.0.1 that answers the Play batchexecute reviews POST.
 
@@ -882,7 +898,7 @@ class PlayReviewsServer:
             def log_message(self, *args):
                 pass
 
-        self._httpd = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        self._httpd = _HangupQuietHTTPServer(('127.0.0.1', 0), Handler)
         self._thread = threading.Thread(
             target=self._httpd.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True
         )
