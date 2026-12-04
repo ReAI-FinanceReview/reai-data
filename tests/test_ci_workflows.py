@@ -134,9 +134,10 @@ def test_ci_checks_the_lock_and_advisories_without_a_database():
     assert known == sorted(set(known))
 
 
-def _run_advisory_policy(tmp_path, vulns=None):
+def _run_advisory_policy(tmp_path, vulns=None, known=None):
     # Runs the committed policy step under bash -e, as GitHub does, against a report shaped
-    # like pip-audit's JSON. No report is written when vulns is None.
+    # like pip-audit's JSON. No report is written when vulns is None. known replaces the
+    # workflow's list, so the rules are tested apart from the names #145 removes.
     step = _dependencies_step("Apply advisory policy")
     if vulns is not None:
         dependencies = [
@@ -158,6 +159,8 @@ def _run_advisory_policy(tmp_path, vulns=None):
         "GITHUB_STEP_SUMMARY": str(summary),
         **step["env"],
     }
+    if known is not None:
+        env["KNOWN_AFFECTED"] = " ".join(known)
     result = subprocess.run(["bash", "-e", "-c", step["run"]], env=env, capture_output=True, text=True)
     return result, summary.read_text() if summary.exists() else ""
 
@@ -167,25 +170,37 @@ def _known_affected():
     return _dependencies_step("Apply advisory policy")["env"]["KNOWN_AFFECTED"].split()
 
 
-def _main_shaped_report():
+# Stand-in list for the rule tests; the workflow's own list may be empty once #145 lands.
+_LISTED = ("listed-a", "listed-b")
+
+
+def _main_shaped_report(known):
     # pip-audit lists most advisories twice; clean-package stands for a package with none.
-    report = {name: ["PYSEC-2026-1", "PYSEC-2026-1"] for name in _known_affected()}
+    report = {name: ["PYSEC-2026-1", "PYSEC-2026-1"] for name in known}
     report["clean-package"] = []
     return report
 
 
 def test_advisory_policy_passes_when_only_known_packages_have_advisories(tmp_path):
-    report = _main_shaped_report()
-    result, summary = _run_advisory_policy(tmp_path, report)
+    known = _known_affected()
+    result, summary = _run_advisory_policy(tmp_path, _main_shaped_report(known))
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert summary.count("| known, #145 |") == len(report) - 1
-    assert f"| {_known_affected()[0]} | 1.0 | PYSEC-2026-1 | known, #145 |" in summary
+    assert summary.count("| known, #145 |") == len(known)
     assert "**blocking**" not in summary
 
 
+def test_advisory_policy_passes_a_clean_report_with_an_empty_list(tmp_path):
+    # Where #145 leaves the gate: the step stays, KNOWN_AFFECTED is empty, and any advisory blocks.
+    result, summary = _run_advisory_policy(tmp_path, {"clean-package": []}, known=())
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "0 advisories in 0 packages; blocking: none; no advisories left: none" in summary
+
+
 def test_advisory_policy_fails_on_an_advisory_outside_the_known_list(tmp_path):
-    result, summary = _run_advisory_policy(tmp_path, {**_main_shaped_report(), "clean-package": ["GHSA-new"]})
+    report = {**_main_shaped_report(_LISTED), "clean-package": ["GHSA-new"]}
+    result, summary = _run_advisory_policy(tmp_path, report, _LISTED)
 
     assert result.returncode == 1
     assert "| clean-package | 1.0 | GHSA-new | **blocking** |" in summary
@@ -193,18 +208,19 @@ def test_advisory_policy_fails_on_an_advisory_outside_the_known_list(tmp_path):
 
 
 def test_advisory_policy_reports_new_advisories_in_known_packages(tmp_path):
-    name = _known_affected()[0]
-    report = _main_shaped_report()
+    name = _LISTED[0]
+    report = _main_shaped_report(_LISTED)
     report[name] = report[name] + ["GHSA-new"]
-    result, summary = _run_advisory_policy(tmp_path, report)
+    result, summary = _run_advisory_policy(tmp_path, report, _LISTED)
 
     assert result.returncode == 0
     assert f"| {name} | 1.0 | GHSA-new, PYSEC-2026-1 | known, #145 |" in summary
+    assert f"| {_LISTED[1]} | 1.0 | PYSEC-2026-1 | known, #145 |" in summary
 
 
 def test_advisory_policy_fails_when_a_known_package_is_clear(tmp_path):
-    name = _known_affected()[-1]
-    result, summary = _run_advisory_policy(tmp_path, {**_main_shaped_report(), name: []})
+    name = _LISTED[-1]
+    result, summary = _run_advisory_policy(tmp_path, {**_main_shaped_report(_LISTED), name: []}, _LISTED)
 
     assert result.returncode == 1
     assert f"no advisories left: {name}" in summary
