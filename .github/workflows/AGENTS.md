@@ -55,9 +55,11 @@ None.
      severity-rated alerts use the repository's Dependabot alerts (a repository setting, not a
      `dependabot.yml`; on, and covering these packages in `uv.lock`, when the gate was added). The
      list started as the packages that had advisories when the gate was added (#144), and #145
-     handles them. A name leaves only when its package is fixed, the dependency is dropped, or #145
-     switches the package to ID-level entries; a package whose advisories list no fixed version
-     (snorkel, nltk and transformers when the gate was added) cannot leave by a bump alone.
+     handles them. A name leaves only when its package is clear (bumped past its advisories), the
+     dependency is dropped, or #145 switches the package to ID-level entries; a package with an
+     advisory that lists no fixed version (snorkel, nltk and transformers when the gate was added)
+     cannot leave by a bump alone. When the list empties, keep the step with `KNOWN_AFFECTED: ""`:
+     the scan step passes whenever it writes a report, so this step is what fails on advisories.
 
 ### Testing Requirements
 ```bash
