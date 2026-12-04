@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-11-22T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-04T00:00:00Z -->
 
 # alembic
 
@@ -12,7 +12,7 @@ by `alembic upgrade head`, and every later schema change is a hand-written revis
 
 | File | Description |
 |------|-------------|
-| `env.py` | Migration runner. Loads `.env`, resolves the DB URL, keeps `target_metadata = None` (autogenerate deliberately disabled), configures `compare_type` / `compare_server_default`, and runs offline or online with `NullPool` |
+| `env.py` | Migration runner. Loads `.env`, resolves the DB URL, keeps `target_metadata = None` (autogenerate deliberately disabled), configures `compare_type` / `compare_server_default`, and runs offline or online with `NullPool`. Applies `alembic.ini`'s logging with `disable_existing_loggers=False`, so loggers made before a migration (the test session's, `src/bootstrap_db.py`'s) keep recording (#132) |
 
 ## Subdirectories
 

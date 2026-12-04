@@ -920,9 +920,6 @@ def test_pipeline_keeps_only_the_loaded_copy_of_a_review_bronze_holds_under_seve
         ])
         session.commit()
     cleanse_logger = logging.getLogger('src.processing.cleanse')
-    # test_db_schema runs the migrations, and alembic/env.py's fileConfig disables every logger
-    # that already exists, this module's included (it was imported at collection).
-    monkeypatch.setattr(cleanse_logger, 'disabled', False)
     warnings = _WarningRecords()
     cleanse_logger.addHandler(warnings)
     try:

@@ -1,10 +1,15 @@
 from pathlib import Path
 import configparser
+import logging
 import tomllib
+
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE_REVISION = "20260430_0001"
+# Made at collection, so before test_db_schema runs alembic/env.py and its logging fileConfig.
+COLLECTED_LOGGER = logging.getLogger("tests.test_alembic_config.collected")
 
 
 def test_alembic_dependency_is_declared():
@@ -63,3 +68,17 @@ def test_schema_management_docs_define_migration_workflow_and_seed_ownership():
     assert "uv run alembic upgrade head" in content
     assert "creates the structural schema only" in content
     assert "Required business reference rows remain in seed SQL" in content
+
+
+@pytest.mark.requires_db
+def test_migrations_leave_loggers_made_before_them_enabled(test_db_schema, caplog):
+    """env.py's fileConfig keeps loggers that already exist (#132): tests, and programmatic
+    callers such as src/bootstrap_db.py, still get records from loggers made before migrating."""
+    caplog.set_level(logging.INFO)
+
+    COLLECTED_LOGGER.info("after the migrations")
+
+    assert not COLLECTED_LOGGER.disabled
+    assert [r.getMessage() for r in caplog.records if r.name == COLLECTED_LOGGER.name] == [
+        "after the migrations"
+    ]
