@@ -1,4 +1,4 @@
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-03T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-05T00:00:00Z -->
 
 # reai-data
 
@@ -95,9 +95,8 @@ boundary is documented in `docs/backend-datamart-contract.md`.
 
 ### External
 `sqlalchemy` + `psycopg2-binary` + `pgvector` (PostgreSQL), `alembic` (migrations), `boto3`
-(MinIO/S3), `pyarrow` + `pandas` (Parquet), `pydantic` (schema validation), `openai` +
-`sentence-transformers` + `transformers` + `torch` (embeddings/LLM), `snorkel` (weak supervision),
-`konlpy` + `nltk` + `flashtext` + `emoji` (Korean text processing),
+(MinIO/S3), `pyarrow` + `pandas` (Parquet), `pydantic` (schema validation), `openai`
+(embeddings/LLM), `konlpy` + `flashtext` + `emoji` (Korean text processing),
 `requests` (crawling; the Play reviews client is in-house, `src/crawlers/playstore_reviews.py`),
 `uuid6`, `pyyaml`, `python-dotenv`.
 

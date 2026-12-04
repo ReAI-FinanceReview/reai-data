@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-11-28T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-04T00:00:00Z -->
 
 # src
 
@@ -37,7 +37,7 @@ aggregation) with `pipeline/` providing the step dispatcher, CLI, and post-aggre
   entrypoint.
 - Import style is mixed: `src/crawlers/*` uses relative imports (`..utils.logger`), most newer code
   uses absolute (`from src.utils.logger import get_logger`). Match the file you are editing.
-- Heavy dependencies (torch, transformers, snorkel, openai) are imported lazily inside
+- Optional dependencies (`openai`, `konlpy`) are imported lazily inside
   `src/pipeline/steps.py` functions and `GoldOrchestrator.__init__` so unrelated steps stay
   importable when those packages are missing. Preserve that laziness.
 - Docstrings and log messages are Korean in the crawler/gold/processing code and English in the
@@ -67,7 +67,6 @@ Database-backed tests need the Docker test database; start and connect it as des
 `config/` YAML for runtime settings, `sql/` + `alembic/` for the schema these models mirror.
 
 ### External
-`sqlalchemy`, `pydantic`, `pyarrow`, `boto3`, `pandas`, `openai`, `sentence-transformers`,
-`snorkel`, `konlpy`, `uuid6`.
+`sqlalchemy`, `pydantic`, `pyarrow`, `boto3`, `pandas`, `openai`, `konlpy`, `uuid6`.
 
 <!-- MANUAL: hand-maintained; keep this marker as the last line and add notes to their section (root AGENTS.md) -->

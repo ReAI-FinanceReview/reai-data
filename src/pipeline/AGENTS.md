@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-11-26T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-04T00:00:00Z -->
 
 # src/pipeline
 
@@ -53,7 +53,7 @@ None.
   `run_dept_assign`: `run_dept_assign(target_date=None)` is the backfill path that
   `scripts/assign_dept.py --backfill` calls (`scripts/assign_dept.py:54-60`).
 - Heavy modules are imported **inside** each step function so that, for example, `run_crawl` works
-  without torch installed. Do not hoist those imports to module scope.
+  without `openai` or `konlpy` installed. Do not hoist those imports to module scope.
 - `run_preprocess` is deprecated: it emits a `DeprecationWarning` and returns failure. Route
   cleansing through `scripts/cleanse_reviews.py`.
 - Severity policy in the validator is deliberate — zero new reviews is a `warning`/`report`, while
