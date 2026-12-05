@@ -23,6 +23,7 @@ import os
 import json
 import logging
 import re
+import select
 import socketserver
 import sys
 import threading
@@ -814,6 +815,18 @@ class PlayAnswer:
     drop: Optional[str] = None
 
 
+def _await_reset(sock, timeout: float = 5.0) -> None:
+    """Wait, at most ``timeout`` seconds, until the peer has reset ``sock`` (POLLERR or POLLHUP).
+
+    A write to a peer that already closed its socket succeeds and makes the peer answer with a
+    reset, which arrives asynchronously; only a write after that reset fails. Waiting for it makes
+    the next write fail every time instead of depending on how fast the reset arrives.
+    """
+    poller = select.poll()
+    poller.register(sock, select.POLLERR | select.POLLHUP)
+    poller.poll(timeout * 1000)
+
+
 class _HangupQuietHTTPServer(ThreadingHTTPServer):
     """A ThreadingHTTPServer that prints no traceback when the client closed the connection first.
 
@@ -887,8 +900,8 @@ class PlayReviewsServer:
                 play.requests.append(request)
                 queued = play.answers.get(request['app_id'])
                 answer = queued.pop(0) if queued else PlayAnswer()
-                if answer.delay:
-                    play._release.wait(answer.delay)
+                # True when close() cut the delay short: the client gave up on this answer
+                released = bool(answer.delay) and play._release.wait(answer.delay)
                 if answer.drop == PlayAnswer.BEFORE_ANSWER:
                     self.close_connection = True
                     return
@@ -901,6 +914,8 @@ class PlayReviewsServer:
                 self.send_header('Content-Type', 'application/json; charset=utf-8')
                 self.send_header('Content-Length', str(len(data)))
                 self.end_headers()
+                if released:
+                    _await_reset(self.connection)
                 if answer.drop == PlayAnswer.MID_BODY:
                     self.wfile.write(data[:len(data) // 2])
                     self.close_connection = True
