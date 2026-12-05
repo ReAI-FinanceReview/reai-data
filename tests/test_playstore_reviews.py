@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+import requests
 import yaml
 from sqlalchemy import text
 
@@ -148,6 +149,35 @@ def test_a_timeout_raises(play_reviews_server, settings, play_review_item):
 
     assert time.monotonic() - started < 5
     assert len(play_reviews_server.requests_for(APP)) == 2
+
+
+def test_a_timed_out_request_leaves_no_server_traceback(play_reviews_server, settings, play_review_item, capsys):
+    """The late answers meet connections the client already closed: the server records the hang-ups
+    and prints nothing (#146)."""
+    play_reviews_server.set_reviews(APP, _items(play_review_item, 'r', 3))
+    quick = replace(settings, timeout_seconds=0.2, max_retries=1)
+    play_reviews_server.push(APP, PlayAnswer(delay=5), PlayAnswer(delay=5))
+    with pytest.raises(PlayReviewsError, match='Timeout'):
+        fetch_reviews_page(APP, 10, quick)
+
+    play_reviews_server.close()  # releases the delayed answers and joins their handler threads
+
+    assert len(play_reviews_server.hangups) == 2  # both late writes failed, so the quiet path ran
+    assert 'Exception occurred during processing of request' not in capsys.readouterr().err
+
+
+def test_another_server_error_is_still_printed(play_reviews_server, capsys):
+    """Only a client that hung up is silenced: a handler that breaks shows its traceback (#146)."""
+    url = play_reviews_server.url_template.format(language='ko', country='kr')
+    with pytest.raises(requests.ConnectionError):  # the handler raised, so the connection closes unanswered
+        requests.post(url, data={'f.req': 'not json'}, timeout=5)
+
+    play_reviews_server.close()  # joins the handler thread
+
+    err = capsys.readouterr().err
+    assert 'Exception occurred during processing of request' in err
+    assert 'JSONDecodeError' in err
+    assert play_reviews_server.hangups == []
 
 
 @pytest.mark.parametrize('drop, error', [
