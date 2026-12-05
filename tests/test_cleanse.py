@@ -1,6 +1,5 @@
 from datetime import date
 import json
-import re
 from types import SimpleNamespace
 import unicodedata
 from unittest.mock import MagicMock
@@ -350,6 +349,11 @@ def tmp_profanity_modes(tmp_path):
         ('고쳐주세요', '고쳐주세요'),
         ('고쳐 주세요', '고쳐 주세요'),
         ('4시간이나 쳐 해', '4시간이나 [PROFANITY] 해'),
+        # word 의 뒤 경계: 어절 맨 앞의 쳐 뒤에 글자가 붙으면 그대로 둔다.
+        ('쳐다보지도 않음', '쳐다보지도 않음'),
+        ('비번을 쳐서 넣음', '비번을 쳐서 넣음'),
+        # 알려진 한계: 입력한다는 뜻의 쳐도 띄어 쓰면 독립 어절이라 치환된다.
+        ('비번 다시 쳐 봐도 안돼요', '비번 다시 [PROFANITY] 봐도 안돼요'),
         # substring(문자열 값): 어절 안에서도 치환한다.
         ('이런병신같은앱', '이런[PROFANITY]같은앱'),
         ('ㅅㅂㅅㅂ', '[PROFANITY][PROFANITY]'),
@@ -392,21 +396,21 @@ def test_cleaner_rejects_malformed_profanity_entry(tmp_path, tmp_synonyms, data,
 
 
 @pytest.mark.parametrize(
-    ('text', 'tagged'),
+    ('text', 'expected'),
     [
-        ('어플이 꺼져요', False),
-        ('걍꺼져 ㅗ', True),
-        ('ai상담사 좀 꺼져라', True),
-        ('고쳐주세요', False),
-        ('점검을 4시간이나 쳐 해', True),
+        ('어플이 꺼져요', '앱이 꺼져요'),
+        ('걍꺼져 ㅗ', '걍[THREAT] ㅗ'),
+        ('ai상담사 좀 꺼져라', 'ai상담사 좀 [THREAT]'),
+        ('고쳐주세요', '고쳐주세요'),
+        ('고쳐 주세요', '고쳐 주세요'),
+        ('점검을 4시간이나 쳐 해', '점검을 4시간이나 [PROFANITY] 해'),
     ],
 )
-def test_shipped_profanity_dictionary_matches_issue_92_cases(text, tagged):
+def test_shipped_profanity_dictionary_matches_issue_92_cases(text, expected):
     # 배포되는 사전 자체를 검사한다. 위 시험들은 임시 사전을 쓰므로 사전 항목의 모드가
-    # 바뀌면 잡지 못한다.
+    # 바뀌면 잡지 못한다. 짧은 항목을 더하거나 모드를 바꾸면 여기에 사례를 더한다.
     cleaner = ReviewCleaner(synonyms_path=SYNONYMS_PATH, profanity_path=PROFANITY_PATH)
-    result = cleaner.clean(text)
-    assert bool(re.search(r'\[[A-Z_]+\]', result)) is tagged, result
+    assert cleaner.clean(text) == expected
 
 
 # ========================================
