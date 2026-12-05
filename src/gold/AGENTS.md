@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-11-29T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-05T00:00:00Z -->
 
 # src/gold
 
@@ -19,7 +19,7 @@ backend.
 | `skip.py` | `AnalysisSkipped(reason)` and the reason codes `empty` / `non_korean` / `no_aspect` (issue #94). Dependency-free so the orchestrator can catch it without importing analyzer modules eagerly |
 | `embedding_generator.py` | `GoldEmbeddingGenerator`: vectorizes `reviews_preprocessed.refined_text` into `review_embeddings` (default model `text-embedding-3-small`) |
 | `absa_analyzer.py` | `GoldABSAAnalyzer`: keyword/sentiment/category extraction into `review_aspects`. `S_final = 0.5 + (S_base − 0.5) × W_adv` (an adverb scales the distance from neutral, so `너무 느려요` is more negative than `느려요` and a neutral keyword stays 0.5), negation flips to `1.0 - S_final`, range 0.0–1.0. Category resolution is rule-based first, then embedding cosine similarity ≥ 0.8, else unclassified. Extraction runs Okt nouns and appends the predicate step's keywords (Okt stems, `안`/`못` + function verb, `잘 쓰고 있` phrase), skipping keywords the nouns already gave. Only when nouns yield nothing does it fall back to the surface dictionary (leftmost-longest match), then to the predicate step alone. `process()` raises `AnalysisSkipped` for empty, Hangul-free, or aspect-less text |
-| `action_analyzer.py` | `GoldActionAnalyzer`: `is_attention_required` rules (rating ≥ 4 with sentiment < 0.4, or rating ≤ 2 with sentiment > 0.6) and `is_action_required` via Snorkel labeling functions + `MajorityLabelVoter`, plus a one-sentence LLM summary into `review_action_analysis` |
+| `action_analyzer.py` | `GoldActionAnalyzer`: `is_attention_required` rules (rating ≥ 4 with sentiment < 0.4, or rating ≤ 2 with sentiment > 0.6) and `is_action_required` via Snorkel-style labeling functions + a majority vote written in plain Python (the `snorkel` package is not a dependency), plus a one-sentence LLM summary into `review_action_analysis` |
 | `dept_assigner.py` | Department assignment (issue #40): `expand_org_path()` plus two interchangeable `Assigner` implementations — keyword-intersection rules and an LLM assigner (Structured Outputs, `temperature=0`) — both emitting the shared `Assignment` type |
 | `assigner_ids.py` | The `ASSIGNER_RULE` / `ASSIGNER_LLM` discriminator constants and `KNOWN_ASSIGNERS`. `reviews_assigned` is unique on `(review_id, assigner)` so rule and LLM results coexist for comparison |
 | `dept_eval.py` | Label-based evaluation harness: `load_labels()`, `match_kind()`, `evaluate()`, `format_report()`. Scores stored assignments against a human-labeled CSV |
@@ -109,8 +109,10 @@ Database-backed tests need the Docker test database; start and connect it as des
 Mart output must also satisfy `docs/backend-datamart-contract.md`.
 
 ### Common Patterns
-- Analyzer modules are imported lazily inside `GoldOrchestrator.__init__` to isolate heavy optional
-  dependencies (torch/transformers/snorkel/openai) from unrelated pipeline steps.
+- Analyzer modules are imported lazily inside `GoldOrchestrator.__init__`, so importing the
+  orchestrator does not load them. `openai` and `konlpy` are required dependencies that the analyzer
+  modules import behind `try/except ImportError`; without `konlpy`, ABSA falls back to dictionary
+  matching with a warning (`absa_analyzer.py` `_init_okt`).
 - The orchestrator commits once per `batch_size` chunk and rolls back the whole batch on an
   unexpected exception.
 
@@ -122,7 +124,6 @@ Mart output must also satisfy `docs/backend-datamart-contract.md`.
 `src/utils/logger.py`, `src/processing/cleanse.py` output.
 
 ### External
-`openai`, `sentence-transformers`, `transformers`, `torch`, `snorkel`, `scikit-learn`, `pgvector`,
-`sqlalchemy`.
+`openai`, `konlpy`, `pgvector`, `sqlalchemy`.
 
 <!-- MANUAL: hand-maintained; keep this marker as the last line and add notes to their section (root AGENTS.md) -->

@@ -13,7 +13,7 @@ dependency advisories.
 
 | File | Description |
 |------|-------------|
-| `bootstrap-db.yml` | Job `bootstrap-db` on `pull_request`, `push: main`, and `workflow_dispatch`. Runs a `pgvector/pgvector:pg17` service (SHA-pinned) on 5432, Python 3.12 + `uv sync --frozen`, then: single-head check → drop/recreate `public` + `alembic upgrade head` → `alembic current --check-heads` → `scripts/bootstrap_db.py` → head check again → focused pytest subset. A second job, `agents-docs` ("Check AGENTS.md guidance"), runs `tests/test_agents_docs.py` with no database. A third job, `dependencies` ("Check dependency lock and advisories"), runs `uv lock --check`, then pip-audit 2.10.1 (OSV) on the exported lock with pip-audit's own environment held to releases at least 7 days old, then the advisory policy step; it needs no database and runs no `uv sync`. The audit covers what installs on Linux; the Windows-only `colorama` and `tzdata` are not audited |
+| `bootstrap-db.yml` | Job `bootstrap-db` on `pull_request`, `push: main`, and `workflow_dispatch`. Runs a `pgvector/pgvector:pg17` service (SHA-pinned) on 5432, Python 3.12 + `uv sync --frozen`, then: single-head check → drop/recreate `public` + `alembic upgrade head` → `alembic current --check-heads` → `scripts/bootstrap_db.py` → head check again → focused pytest subset. A second job, `agents-docs` ("Check AGENTS.md guidance"), runs `tests/test_agents_docs.py` with no database. A third job, `dependencies` ("Check dependency lock and advisories"), runs `uv lock --check`, then pip-audit 2.10.1 (OSV) on the exported lock with pip-audit's own environment held to releases at least 7 days old, then the advisory policy step; it needs no database and runs no `uv sync`. The audit covers the project dependencies and the dev group as they install on Linux; the export has no extras or other dependency groups, so a new one needs its own export flag. The Windows-only `colorama` and `tzdata` are not audited |
 
 ## Subdirectories
 None.
@@ -50,17 +50,20 @@ None.
   4. **No report.** It fails when pip-audit writes no report (OSV unreachable, a crash). Re-run the
      job; never make it pass. Exception: if the log says "there is no version of pip-audit==X", the
      pin is newer than the 7-day cooldown and a re-run cannot help; pin a release at least 7 days
-     old.
+     old. The policy step also fails a report that lists no dependencies (an empty export, which
+     pip-audit passes) or a skipped one (`skip_reason`, which the scan's `--strict` normally stops
+     first), and reads each entry's `vulns` strictly; fix the export or the scan, not the step.
   5. **Listed packages.** Their advisories appear only in the job summary; for per-advisory,
      severity-rated alerts use the repository's Dependabot alerts (a repository setting, not a
      `dependabot.yml`; on, and covering these packages in `uv.lock`, when the gate was added). The
-     list started as the packages that had advisories when the gate was added (#144), and #145
-     handles them. A name leaves only when its package is clear (bumped past its advisories) or the
-     dependency is dropped; a package with an advisory that lists no fixed version (snorkel, nltk
-     and transformers when the gate was added) cannot leave by a bump alone. The step matches
+     list started as the 19 packages that had advisories when the gate was added (#144); #145
+     cleared them by dropping unused dependencies and bumping the rest, so it is now
+     `KNOWN_AFFECTED: ""`. Keep the step and the key while it is empty: the scan step passes
+     whenever it writes a report, so this step is what fails on advisories. A name leaves only when
+     its package is clear (bumped past its advisories) or the dependency is dropped; a package with
+     an advisory that lists no fixed version cannot leave by a bump alone. The step matches
      package names only; listing single advisory IDs instead would take its own reviewed change,
-     with an issue, to the step, its tests and rules 2-3. When the list empties, keep the step with `KNOWN_AFFECTED: ""`:
-     the scan step passes whenever it writes a report, so this step is what fails on advisories.
+     with an issue, to the step, its tests and rules 2-3.
 
 ### Testing Requirements
 ```bash
