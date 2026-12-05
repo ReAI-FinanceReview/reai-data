@@ -1,6 +1,7 @@
 from datetime import date
 import json
 from types import SimpleNamespace
+import unicodedata
 from unittest.mock import MagicMock
 
 import pyarrow as pa
@@ -51,6 +52,25 @@ def test_normalize_unicode_spreads_unit_symbols():
     assert normalize_unicode('500\u338f') == '500kg'  # ㎏
     assert normalize_unicode('10\u33a1') == '10m2'  # ㎡
     assert normalize_unicode('35\u2103') == '35\u00b0C'  # ℃
+
+def test_normalize_unicode_ports_listed_symbols_as_nfkc():
+    # 옮기는 범위를 표와 따로 적어 둔다 (#110). 표에서 문자가 빠지거나 범위가 줄면 실패한다.
+    # 나눗셈 빗금(U+2215)으로 펴지는 분수 단위는 빗금이 지워져 다른 단위가 되므로 옮기지 않는다.
+    ported = [*range(0x2024, 0x2027), 0x2103, 0x2109, *range(0x3380, 0x33E0)]
+    fraction_units = {0x33A7, 0x33A8, 0x33AE, 0x33AF, 0x33C6, 0x33DE, 0x33DF}  # ㎧ ㎨ ㎮ ㎯ ㏆ ㏞ ㏟
+    for code in ported:
+        char = chr(code)
+        expected = char if code in fraction_units else unicodedata.normalize('NFKC', char)
+        assert normalize_unicode(char) == expected, f'U+{code:04X}'
+
+def test_normalize_unicode_symbol_table_edges():
+    assert normalize_unicode('\u2024') == '.'  # 한 점 리더
+    assert normalize_unicode('\u2109') == '\u00b0F'  # ℉
+    assert normalize_unicode('\u3380') == 'pA'  # ㎀
+    assert normalize_unicode('\u33dd') == 'Wb'  # ㏝, 옮기는 마지막 단위
+    # 범위 바로 바깥의 호환 문자는 건드리지 않는다.
+    for code in (0x2023, 0x2027, 0x2102, 0x2108, 0x210A, 0x337F, 0x33E0):
+        assert normalize_unicode(chr(code)) == chr(code), f'U+{code:04X}'
 
 def test_normalize_unicode_spreads_ellipsis():
     # 말줄임표가 지워지면 앞뒤 어절이 붙는다 (#110).
@@ -250,6 +270,8 @@ def test_cleaner_full_pipeline(tmp_synonyms, tmp_profanity):
         ('용량이 500\u338f 이라고 표시됨', '용량이 500kg 이라고 표시됨'),
         ('온도가 35\u2103 로 나옴', '온도가 35C 로 나옴'),
         ('매번 오류나뜨고\u2026여러모로 불편', '매번 오류나뜨고..여러모로 불편'),
+        # 분수 단위는 펴지 않고 지운다. 펴면 빗금이 지워져 '10ms'(밀리초)가 된다.
+        ('속도 10\u33a7 넘음', '속도 10 넘음'),
     ],
 )
 def test_cleaner_keeps_units_and_ellipsis_boundaries(tmp_synonyms, tmp_profanity, text, expected):

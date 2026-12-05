@@ -41,10 +41,12 @@ _FULLWIDTH_TO_ASCII[0x3000] = 0x20
 # - 말줄임표류(U+2024~U+2026): 지우면 앞뒤 어절이 붙는다('뜨고…여러모로' -> '뜨고여러모로').
 # - 단위기호(CJK 호환 U+3380~U+33DF, ℃, ℉): 지우면 숫자 뒤 단위가 사라진다('500㎏' -> '500').
 # 원문자(①)와 괄호 문자(㈜)는 옮기지 않는다. ①은 \w 라 지금도 남고, ㈜를 '(주)'로 펴면
-# 괄호가 지워진 뒤 '주'가 뒤 이름에 붙는다.
+# 괄호가 지워진 뒤 '주'가 뒤 이름에 붙는다. 같은 이유로 나눗셈 빗금(U+2215)으로 펴지는
+# 분수 단위 7개(㎧ 'm∕s', ㏆ 'C∕kg' 등)도 뺀다. 빗금이 지워지면 다른 단위가 된다('10㎧' -> '10ms').
 _NFKC_SYMBOLS = {
     code: unicodedata.normalize('NFKC', chr(code))
     for code in (*range(0x2024, 0x2027), 0x2103, 0x2109, *range(0x3380, 0x33E0))
+    if '\u2215' not in unicodedata.normalize('NFKC', chr(code))
 }
 _COMPAT_TO_TEXT = {**_FULLWIDTH_TO_ASCII, **_NFKC_SYMBOLS}
 
