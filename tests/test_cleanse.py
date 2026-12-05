@@ -333,6 +333,7 @@ def tmp_profanity_modes(tmp_path):
         "ㅉㅉ": "[CONTEMPT]",
         "꺼져": {"category": "[THREAT]", "match": "word_end"},
         "쳐": {"category": "[PROFANITY]", "match": "word"},
+        "tlqkf": "[PROFANITY]",
     }
     (tmp_path / "profanity_modes.json").write_text(json.dumps(data, ensure_ascii=False))
     return str(tmp_path / "profanity_modes.json")
@@ -356,6 +357,9 @@ def tmp_profanity_modes(tmp_path):
         ('ㅉㅉ 진짜', '[CONTEMPT] 진짜'),
         # substring 도 ASCII 영숫자에 붙은 항목은 그대로 둔다(이전 flashtext 경계와 같음).
         ('ㅅㅂa 3G병신', 'ㅅㅂa 3G병신'),
+        # 대소문자는 flashtext 처럼 무시한다.
+        ('TLQKF 앱', '[PROFANITY] 앱'),
+        ('Tlqkf앱', '[PROFANITY]앱'),
     ],
 )
 def test_cleaner_profanity_match_modes(tmp_synonyms, tmp_profanity_modes, text, expected):
@@ -363,10 +367,27 @@ def test_cleaner_profanity_match_modes(tmp_synonyms, tmp_profanity_modes, text, 
     assert cleaner.clean(text) == expected
 
 
-def test_cleaner_rejects_unknown_profanity_match_mode(tmp_path, tmp_synonyms):
+@pytest.mark.parametrize(
+    ('data', 'message'),
+    [
+        ({"꺼져": {"category": "[THREAT]", "match": "exact"}}, "unknown match mode"),
+        # match 가 빠지거나 키 이름이 틀리면 substring 으로 떨어지지 않고 실패한다.
+        ({"꺼져": {"category": "[THREAT]"}}, "exactly"),
+        ({"꺼져": {"category": "[THREAT]", "mode": "word_end"}}, "exactly"),
+        ({"꺼져": {"category": "[THREAT]", "match": "word_end", "note": "x"}}, "exactly"),
+        ({"꺼져": None}, "exactly"),
+        # 태그는 Gold 스킵 검사가 지우는 [UPPER_CASE] 모양이어야 한다.
+        ({"꺼져": {"category": "[Threat]", "match": "word_end"}}, "UPPER_CASE"),
+        ({"꺼져": {"category": 5, "match": "word_end"}}, "UPPER_CASE"),
+        ({"꺼져": "THREAT"}, "UPPER_CASE"),
+        # 빈 항목은 모든 자리에 태그를 끼운다.
+        ({"": "[PROFANITY]"}, "must not be empty"),
+    ],
+)
+def test_cleaner_rejects_malformed_profanity_entry(tmp_path, tmp_synonyms, data, message):
     path = tmp_path / "profanity_bad.json"
-    path.write_text(json.dumps({"꺼져": {"category": "[THREAT]", "match": "exact"}}, ensure_ascii=False))
-    with pytest.raises(ValueError, match="unknown match mode"):
+    path.write_text(json.dumps(data, ensure_ascii=False))
+    with pytest.raises(ValueError, match=message):
         ReviewCleaner(synonyms_path=tmp_synonyms, profanity_path=str(path))
 
 

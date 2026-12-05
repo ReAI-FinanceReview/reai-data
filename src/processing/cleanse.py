@@ -118,9 +118,11 @@ def mask_pii(text: str) -> str:
 
 # 비속어 사전 항목의 매칭 모드 (#92). 값이 문자열이면 substring, 객체면
 # {"category": "[TAG]", "match": "<모드>"}. 모드마다 항목 앞뒤에 요구하는 경계다.
-# - substring: 앞뒤에 ASCII 영숫자·_만 없으면 어절 안 어디서든 치환한다. 이전에 쓰던
-#   flashtext 의 기본 경계와 같다(flashtext 는 한글을 경계로 보지 않아 한글 항목은
-#   부분 문자열로 매칭됐다).
+# 어절 경계는 앞 단계(유니코드 정규화, 특수문자 제거)를 거친 텍스트에서 정해진다.
+# 대소문자는 이전에 쓰던 flashtext 처럼 무시한다.
+# - substring: 앞뒤에 ASCII 영숫자·_만 없으면 어절 안 어디서든 치환한다. flashtext 의
+#   기본 경계와 같다(flashtext 는 한글을 경계로 보지 않아 한글 항목은 부분 문자열로
+#   매칭됐다).
 # - word: 독립 어절일 때만 치환한다('쳐 해'는 치환, '고쳐주세요'는 아님).
 # - word_end: 어절 끝에 올 때만 치환하고 앞에는 무엇이 붙어도 된다('걍꺼져'는 치환,
 #   '꺼져요'는 아님).
@@ -129,6 +131,8 @@ _PROFANITY_BOUNDARIES = {
     'word': (r'(?<!\w)', r'(?!\w)'),
     'word_end': ('', r'(?!\w)'),
 }
+# 태그는 Gold ABSA 의 스킵 검사가 지우는 모양(대괄호 안 대문자와 _)이어야 한다.
+_PROFANITY_TAG = re.compile(r'\[[A-Z_]+\]')
 
 
 # =========================================================
@@ -165,26 +169,39 @@ class ReviewCleaner:
             data = {word: '[SLANG]' for word in data}
         tags = {}
         alternatives = []
+        # 사전을 잘못 고치면 조용히 다르게 정제하지 않고 적재 때 실패한다.
         for word, value in data.items():
+            if not word:
+                raise ValueError('profanity entry must not be empty')
             if isinstance(value, str):
                 category, match = value, 'substring'
+            elif isinstance(value, dict) and value.keys() == {'category', 'match'}:
+                category, match = value['category'], value['match']
             else:
-                category, match = value['category'], value.get('match', 'substring')
+                raise ValueError(
+                    f'profanity entry {word!r}: value must be a tag or an object with exactly '
+                    f'"category" and "match", got {value!r}'
+                )
+            if not isinstance(category, str) or not _PROFANITY_TAG.fullmatch(category):
+                raise ValueError(
+                    f'profanity entry {word!r}: tag {category!r} is not shaped like [UPPER_CASE]'
+                )
             if match not in _PROFANITY_BOUNDARIES:
                 raise ValueError(f'profanity entry {word!r}: unknown match mode {match!r}')
-            tags[word] = category
+            tags[word.lower()] = category
             before, after = _PROFANITY_BOUNDARIES[match]
             alternatives.append((word, before + re.escape(word) + after))
         if not alternatives:
             return None, tags
         # 한 위치에서는 가장 긴 항목이 먼저 맞도록 길이 내림차순으로 엮는다.
         alternatives.sort(key=lambda item: len(item[0]), reverse=True)
-        return re.compile('|'.join(pattern for _, pattern in alternatives)), tags
+        regex = re.compile('|'.join(pattern for _, pattern in alternatives), re.IGNORECASE)
+        return regex, tags
 
     def _mask_profanity(self, text: str) -> str:
         if self._profanity_pattern is None:
             return text
-        return self._profanity_pattern.sub(lambda m: self._profanity_tags[m.group(0)], text)
+        return self._profanity_pattern.sub(lambda m: self._profanity_tags[m.group(0).lower()], text)
 
     def clean(self, text: str) -> str:
         """텍스트에 전체 정제 파이프라인을 적용한다."""
