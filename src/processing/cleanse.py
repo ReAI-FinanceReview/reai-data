@@ -37,18 +37,29 @@ PROFANITY_PATH = str(_DICTIONARY_DIR / 'profanity.json')
 _FULLWIDTH_TO_ASCII = {code: code - 0xFEE0 for code in range(0xFF01, 0xFF5F)}
 _FULLWIDTH_TO_ASCII[0x3000] = 0x20
 
+# NFKC가 펴 주던 기호 가운데 remove_special_chars 가 통째로 지우던 것만 옮겨온 표다 (#110).
+# - 말줄임표류(U+2024~U+2026): 지우면 앞뒤 어절이 붙는다('뜨고…여러모로' -> '뜨고여러모로').
+# - 단위기호(CJK 호환 U+3380~U+33DF, ℃, ℉): 지우면 숫자 뒤 단위가 사라진다('500㎏' -> '500').
+# 원문자(①)와 괄호 문자(㈜)는 옮기지 않는다. ①은 \w 라 지금도 남고, ㈜를 '(주)'로 펴면
+# 괄호가 지워진 뒤 '주'가 뒤 이름에 붙는다.
+_NFKC_SYMBOLS = {
+    code: unicodedata.normalize('NFKC', chr(code))
+    for code in (*range(0x2024, 0x2027), 0x2103, 0x2109, *range(0x3380, 0x33E0))
+}
+_COMPAT_TO_TEXT = {**_FULLWIDTH_TO_ASCII, **_NFKC_SYMBOLS}
+
 
 def normalize_unicode(text: str) -> str:
-    """전각->반각 변환 후 NFC 정규화: 한글 음절 결합 + 호환 자모 보존.
+    """전각->반각과 일부 호환 기호 변환 후 NFC 정규화: 한글 음절 결합 + 호환 자모 보존.
 
     NFKC를 쓰면 호환 자모가 초성으로 바뀐다(ㅅ U+3145 -> ᄉ U+1109). 그러면 'ㅅㅂ'
     같은 초성 욕설이 사전과 매칭되지 않고 형태소 분석도 깨진다. NFC는 그 매핑을
-    하지 않으므로 초성 표기가 원형 그대로 남는다. 다만 NFC는 전각->반각도 하지
-    않으므로, 그 변환만 _FULLWIDTH_TO_ASCII 로 따로 적용한다.
+    하지 않으므로 초성 표기가 원형 그대로 남는다. 다만 NFC는 전각->반각과 말줄임표,
+    단위기호 펴기도 하지 않으므로, 그 변환만 _COMPAT_TO_TEXT 로 따로 적용한다.
     """
     if not text:
         return text
-    return unicodedata.normalize('NFC', text.translate(_FULLWIDTH_TO_ASCII))
+    return unicodedata.normalize('NFC', text.translate(_COMPAT_TO_TEXT))
 
 
 def remove_emojis(text: str) -> str:
@@ -109,7 +120,7 @@ def mask_pii(text: str) -> str:
 class ReviewCleaner:
     """텍스트 정제 파이프라인 클래스.
 
-    정제 순서: NFKC → 이모지 제거 → 반복문자 축약 → PII 마스킹
+    정제 순서: 유니코드 정규화(NFC) → 이모지 제거 → 반복문자 축약 → PII 마스킹
             특수문자 제거 → 오타 교정 → 비속어 마스킹 → 공백 정규화
     """
 

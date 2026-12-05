@@ -46,6 +46,22 @@ def test_normalize_unicode_hangul_composed():
 def test_normalize_unicode_empty():
     assert normalize_unicode('') == ''
 
+def test_normalize_unicode_spreads_unit_symbols():
+    # NFC 는 단위기호를 펴지 않고 remove_special_chars 가 통째로 지운다 (#110).
+    assert normalize_unicode('500\u338f') == '500kg'  # ㎏
+    assert normalize_unicode('10\u33a1') == '10m2'  # ㎡
+    assert normalize_unicode('35\u2103') == '35\u00b0C'  # ℃
+
+def test_normalize_unicode_spreads_ellipsis():
+    # 말줄임표가 지워지면 앞뒤 어절이 붙는다 (#110).
+    assert normalize_unicode('뜨고\u2026여러모로') == '뜨고...여러모로'
+    assert normalize_unicode('\u2025') == '..'
+
+def test_normalize_unicode_keeps_circled_and_parenthesized():
+    # ①은 \w 라 그대로 남고, ㈜를 '(주)'로 펴면 뒤 이름에 '주'가 붙으므로 옮기지 않는다.
+    assert normalize_unicode('\u2460') == '\u2460'  # ①
+    assert normalize_unicode('\u321c카카오뱅크') == '\u321c카카오뱅크'  # ㈜
+
 
 # ========================================
 # remove_emojis
@@ -226,6 +242,20 @@ def test_cleaner_full_pipeline(tmp_synonyms, tmp_profanity):
     assert 'ㅋㅋㅋㅋ' not in result
     assert '[SLANG]' in result
     assert '[TEL]' in result
+
+
+@pytest.mark.parametrize(
+    ('text', 'expected'),
+    [
+        ('용량이 500\u338f 이라고 표시됨', '용량이 500kg 이라고 표시됨'),
+        ('온도가 35\u2103 로 나옴', '온도가 35C 로 나옴'),
+        ('매번 오류나뜨고\u2026여러모로 불편', '매번 오류나뜨고..여러모로 불편'),
+    ],
+)
+def test_cleaner_keeps_units_and_ellipsis_boundaries(tmp_synonyms, tmp_profanity, text, expected):
+    # #110 회귀 가드: 정제 전 과정을 거쳐도 단위가 남고, 말줄임표 자리에서 어절이 붙지 않는다.
+    cleaner = ReviewCleaner(synonyms_path=tmp_synonyms, profanity_path=tmp_profanity)
+    assert cleaner.clean(text) == expected
 
 
 def test_cleaner_empty_text(tmp_synonyms, tmp_profanity):
