@@ -7,7 +7,7 @@
 Pydantic schemas for the Parquet files that hold Bronze and Silver review data on MinIO/NAS. They
 mirror the corresponding `schema_v4.sql` table structures. `AppReviewSchema` is the only validation
 Bronze files get; `ReviewPreprocessedSchema` is not used by production code, and Silver files are
-written unvalidated from the dicts `src/processing/cleanse.py` builds (`src/processing/cleanse.py:214`).
+written unvalidated from the dicts `src/processing/cleanse.py` builds (`src/processing/cleanse.py:218`).
 
 ## Key Files
 

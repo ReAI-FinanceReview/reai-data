@@ -26,7 +26,7 @@ None.
   shape.
 - Keep them UTF-8 without a BOM; the review corpus is Korean and encoding damage is silent.
 - Profanity tags are replacement tokens: `ReviewCleaner` substitutes the JSON value verbatim into
-  `refined_text` (`src/processing/cleanse.py:140-152`), and no code downstream branches on a
+  `refined_text` (`src/processing/cleanse.py:144-156`), and no code downstream branches on a
   specific tag. The one generic consumer is Gold ABSA's skip check, which strips every bracketed
   upper-case tag (regex `\[[A-Z_]+\]`, e.g. `[PROFANITY]`) before testing for Hangul
   (`_PLACEHOLDER_RE` in `src/gold/absa_analyzer.py`), so keep new tags in that shape: square
