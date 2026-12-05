@@ -280,6 +280,25 @@ def test_cleaner_keeps_units_and_ellipsis_boundaries(tmp_synonyms, tmp_profanity
     assert cleaner.clean(text) == expected
 
 
+@pytest.mark.parametrize(
+    ('text', 'expected'),
+    [
+        # 펼친 단위(㎏ -> kg)가 앞뒤에 붙어도 계좌번호를 가린다 (#110 리뷰).
+        ('계좌 123-456-789012\u338f', '계좌 [ACC]kg'),
+        ('\u338f123-456-789012', 'kg[ACC]'),
+        # 같은 경계 문제로 #110 전에도 새던 형태다.
+        ('계좌 123-456-789012kg', '계좌 [ACC]kg'),
+        ('계좌 123-456-789012원', '계좌 [ACC]원'),
+        ('계좌123-456-789012로 보냄', '계좌[ACC]로 보냄'),
+        # 마지막 묶음이 3자리 미만인 날짜는 계좌가 아니다.
+        ('2026-12-05 업데이트', '20261205 업데이트'),
+    ],
+)
+def test_cleaner_masks_dashed_account_next_to_letters(tmp_synonyms, tmp_profanity, text, expected):
+    cleaner = ReviewCleaner(synonyms_path=tmp_synonyms, profanity_path=tmp_profanity)
+    assert cleaner.clean(text) == expected
+
+
 def test_cleaner_empty_text(tmp_synonyms, tmp_profanity):
     cleaner = ReviewCleaner(synonyms_path=tmp_synonyms, profanity_path=tmp_profanity)
     assert cleaner.clean('') == ''

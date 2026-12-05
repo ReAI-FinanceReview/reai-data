@@ -92,9 +92,11 @@ def normalize_whitespace(text: str) -> str:
     return re.sub(r'\s+', ' ', text)
 
 
+# 두 형식 모두 앞뒤에 숫자만 없으면 된다. \b 를 쓰면 한글이나 펼친 단위(㎏ -> kg)가 붙은
+# 계좌번호를 놓쳐 숫자가 그대로 남는다('123-456-789012kg').
 _ACCOUNT_PATTERN = re.compile(
     r'(?<!\d)\d{10,14}(?!\d)'
-    r'|\b\d{3,6}-\d{2,6}-\d{3,6}\b'
+    r'|(?<!\d)\d{3,6}-\d{2,6}-\d{3,6}(?!\d)'
 )
 _PHONE_PATTERN = re.compile(
     r'01[016789][-\s.]?\d{3,4}[-\s.]?\d{4}'
