@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-04T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-05T00:00:00Z -->
 
 # src/gold
 
@@ -122,7 +122,6 @@ Mart output must also satisfy `docs/backend-datamart-contract.md`.
 `src/utils/logger.py`, `src/processing/cleanse.py` output.
 
 ### External
-`openai`, `konlpy`, `scikit-learn`, `pgvector`,
-`sqlalchemy`.
+`openai`, `konlpy`, `pgvector`, `sqlalchemy`.
 
 <!-- MANUAL: hand-maintained; keep this marker as the last line and add notes to their section (root AGENTS.md) -->
