@@ -51,7 +51,8 @@ None.
 
 ### Testing Requirements
 `tests/test_cleanse.py` builds temporary
-synonym/profanity JSON files per test. Its duplicate-drop test writes Bronze objects to the test
+synonym/profanity JSON files per test, except one test that loads the shipped `profanity.json` to
+pin the #92 cases. Its duplicate-drop test writes Bronze objects to the test
 MinIO (`minio_bucket`) and commits `review_master_index` rows; `tests/test_crawl_outcome.py` runs the
 same path end to end, cleansing the Bronze partition a retried crawl wrote.
 

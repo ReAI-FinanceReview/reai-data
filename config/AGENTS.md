@@ -61,8 +61,9 @@ environment variables, and `paths.yml` only references them via `${VARIABLE}` pl
 
 ### Testing Requirements
 `tests/test_path_resolver.py` covers placeholder substitution and medallion path building;
-`tests/test_cleanse.py` builds its own temporary dictionaries rather than reading these files, so
-dictionary edits need a manual cleansing run to verify.
+`tests/test_cleanse.py` mostly builds its own temporary dictionaries; one test loads the shipped
+`profanity.json` and pins the #92 cases. Other dictionary edits need a manual cleansing run to
+verify.
 
 ```bash
 PYTHONPATH=. uv run pytest tests/test_path_resolver.py -q
