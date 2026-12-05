@@ -169,8 +169,10 @@ jobs:
           with open(os.path.join(os.environ["RUNNER_TEMP"], "pip-audit.json")) as f:
               report = json.load(f)
           # The scan's --strict stops on a skipped dependency before writing a report, and an
-          # empty export audits nothing and still passes it. Check the scope here as well, so an
-          # empty KNOWN_AFFECTED never passes a scan that covered nothing or only part of the lock.
+          # empty export audits nothing and still passes it. So fail here too on a report with no
+          # dependencies or with entries pip-audit skipped. The report is not compared with the
+          # export: pip-audit drops lines whose markers exclude this runner without a skip entry,
+          # and the export holds only the project dependencies and the dev group.
           deps = report["dependencies"]
           skipped = [dep for dep in deps if "skip_reason" in dep]
           for dep in skipped:
