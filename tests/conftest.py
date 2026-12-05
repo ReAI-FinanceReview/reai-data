@@ -819,12 +819,24 @@ class _HangupQuietHTTPServer(ThreadingHTTPServer):
 
     A delayed PlayAnswer is written after the client timed out and hung up, so the write fails with
     BrokenPipeError or ConnectionResetError, which socketserver would print to stderr as
-    "Exception occurred during processing of request" (issue #146). Any other handler error is
-    still printed.
+    "Exception occurred during processing of request" (issue #146). Those are recorded by class
+    name in ``hangups`` instead; any other handler error is still printed.
+
+    Handler threads are not daemons, so server_close() joins them: once PlayReviewsServer.close()
+    returns, every released answer has been written or recorded. The handlers answer in HTTP/1.0
+    and close the connection after one answer, so none waits on an idle keep-alive connection.
     """
 
+    daemon_threads = False
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.hangups: List[str] = []
+
     def handle_error(self, request, client_address):
-        if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
+        error = sys.exc_info()[1]
+        if isinstance(error, (BrokenPipeError, ConnectionResetError)):
+            self.hangups.append(type(error).__name__)
             return
         super().handle_error(request, client_address)
 
@@ -954,6 +966,11 @@ class PlayReviewsServer:
     def requests_for(self, app_id: str) -> List[tuple]:
         """(count, token) of each request for ``app_id``, in order."""
         return [(r['count'], r['token']) for r in self.requests if r['app_id'] == app_id]
+
+    @property
+    def hangups(self) -> List[str]:
+        """Class names of the errors from clients that hung up before their answer was written."""
+        return self._httpd.hangups
 
     def close(self) -> None:
         self._release.set()
