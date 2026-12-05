@@ -25,6 +25,8 @@ from src.bootstrap_db import (
 
 
 ROOT = Path(__file__).resolve().parents[1]
+# Made at collection, so it exists before test_db_schema (or a bootstrap test) runs alembic/env.py.
+COLLECTED_LOGGER = logging.getLogger("tests.test_bootstrap_db.collected")
 
 
 def _schema_sql_for_test() -> str:
@@ -404,4 +406,18 @@ def test_bootstrap_runs_migrations_before_seed_sql(monkeypatch):
         "app_metadata_data.sql",
         "verify",
         "dispose",
+    ]
+
+
+@pytest.mark.requires_db
+def test_migrations_leave_loggers_made_before_them_enabled(test_db_schema, caplog):
+    """alembic/env.py's fileConfig no longer disables loggers that already exist (#132). It still
+    sets the root handlers and level from alembic.ini, so this test sets the level it reads at."""
+    caplog.set_level(logging.INFO)
+
+    COLLECTED_LOGGER.info("after the migrations")
+
+    assert not COLLECTED_LOGGER.disabled
+    assert [r.getMessage() for r in caplog.records if r.name == COLLECTED_LOGGER.name] == [
+        "after the migrations"
     ]
