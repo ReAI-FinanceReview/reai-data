@@ -1,4 +1,4 @@
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-01T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-03T00:00:00Z -->
 
 # reai-data
 
@@ -16,7 +16,7 @@ Parquet, while state, index, and analytics tables live in PostgreSQL (pgvector).
 | File | Description |
 |------|-------------|
 | `pyproject.toml` | Project metadata and dependencies; requires Python >= 3.12, dev group is `pytest`; `[tool.uv] constraint-dependencies` keeps transitive `urllib3` and `certifi` at or above their advisory fixes (#141) |
-| `uv.lock` | Locked dependency graph; install with `uv sync` (CI uses `uv sync --frozen`) |
+| `uv.lock` | Locked dependency graph; install with `uv sync` (CI installs with `uv sync --frozen`, and a separate job runs `uv lock --check`) |
 | `.python-version` | Pins the interpreter to 3.12 |
 | `alembic.ini` | Alembic config (`script_location = alembic`, `prepend_sys_path = .`, UTC) |
 | `docker-compose.yml` | Local infra: PostgreSQL `pgvector/pgvector:pg17`, MinIO, bucket bootstrap; ports and env setup are in `docs/local-development.md` |
@@ -72,7 +72,8 @@ Markers registered by `pytest_configure` in `tests/conftest.py`: `slow`, `integr
 CI (`.github/workflows/bootstrap-db.yml`) runs only the bootstrap-focused subset
 (`tests/test_ci_workflows.py tests/test_bootstrap_db.py tests/test_local_dev_setup.py
 tests/test_alembic_config.py`) and, in a separate DB-free job, the AGENTS.md guard
-(`tests/test_agents_docs.py`).
+(`tests/test_agents_docs.py`); a third DB-free job checks the lock and dependency advisories (no
+pytest).
 
 ### Common Patterns
 - Every component takes `config_path: str = "config/crawler_config.yml"` and builds its own
