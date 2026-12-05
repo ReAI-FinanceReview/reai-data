@@ -820,11 +820,14 @@ def _await_reset(sock, timeout: float = 5.0) -> None:
 
     A write to a peer that already closed its socket succeeds and makes the peer answer with a
     reset, which arrives asynchronously; only a write after that reset fails. Waiting for it makes
-    the next write fail every time instead of depending on how fast the reset arrives.
+    the next write fail every time instead of depending on how fast the reset arrives. No reset in
+    time raises RuntimeError, which the server prints like any other handler error (not
+    TimeoutError: BaseHTTPRequestHandler catches that and logs it through the silenced log_message).
     """
     poller = select.poll()
     poller.register(sock, select.POLLERR | select.POLLHUP)
-    poller.poll(timeout * 1000)
+    if not poller.poll(timeout * 1000):
+        raise RuntimeError(f'the peer did not reset the connection within {timeout} s')
 
 
 class _HangupQuietHTTPServer(ThreadingHTTPServer):
