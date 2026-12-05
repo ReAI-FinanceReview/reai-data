@@ -1,3 +1,7 @@
+import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import yaml
@@ -85,3 +89,146 @@ def test_ci_runs_the_agents_docs_guard_without_a_database():
     assert uses["Set up uv"] == "astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b"
     assert "uv sync --frozen" in run_commands
     assert "PYTHONPATH=. uv run pytest tests/test_agents_docs.py" in run_commands
+
+
+def _dependencies_step(name):
+    job = load_bootstrap_workflow()["jobs"]["dependencies"]
+    return next(step for step in job["steps"] if step["name"] == name)
+
+
+def test_ci_checks_the_lock_and_advisories_without_a_database():
+    # Neither check needs a database or an installed environment; its own job keeps a
+    # failure named for the lock or the advisory and independent of the Postgres service.
+    workflow = load_bootstrap_workflow()
+    job = workflow["jobs"]["dependencies"]
+    steps = {step["name"]: step for step in job["steps"]}
+    run_commands = "\n".join(step["run"] for step in job["steps"] if "run" in step)
+
+    assert workflow["on"]["pull_request"] is None  # no branch or path filter: every PR runs it
+    assert "services" not in job and "if" not in job and "env" not in job
+    assert "UV_EXCLUDE_NEWER" not in (workflow.get("env") or {})
+    assert all("if" not in step and "continue-on-error" not in step for step in job["steps"])
+    assert steps["Check out repository"]["uses"] == "actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd"
+    assert steps["Set up Python"]["uses"] == "actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405"
+    assert steps["Set up uv"]["uses"] == "astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b"
+    assert steps["Set up uv"]["with"] == {"enable-cache": False}
+    assert [step["name"] for step in job["steps"]][3:] == [
+        "Check uv.lock matches pyproject.toml",
+        "Export locked requirements",
+        "Scan locked requirements for advisories",
+        "Apply advisory policy",
+    ]
+    assert steps["Check uv.lock matches pyproject.toml"]["run"] == "uv lock --check"
+    assert (
+        "uv export --frozen --no-hashes --no-emit-project --no-header --no-annotate "
+        '--format requirements.txt -o "$RUNNER_TEMP/requirements.txt"'
+    ) in run_commands
+    scan = steps["Scan locked requirements for advisories"]
+    assert "uvx pip-audit==2.10.1" in scan["run"]
+    assert "--no-deps --disable-pip --strict -s osv -f json" in scan["run"]
+    assert scan["run"].endswith('|| test -s "$RUNNER_TEMP/pip-audit.json"')
+    assert scan["env"] == {"UV_EXCLUDE_NEWER": "7 days"}
+    assert [name for name, step in steps.items() if "UV_EXCLUDE_NEWER" in (step.get("env") or {})] == [scan["name"]]
+    assert "uv sync" not in run_commands and "|| true" not in run_commands
+    known = steps["Apply advisory policy"]["env"]["KNOWN_AFFECTED"].split()
+    assert known == sorted(set(known))
+
+
+def _run_advisory_policy(tmp_path, vulns=None, known=None):
+    # Runs the committed policy step under bash -e, as GitHub does, against a report shaped
+    # like pip-audit's JSON. No report is written when vulns is None. known replaces the
+    # workflow's list, so the rules are tested apart from the names #145 removes.
+    step = _dependencies_step("Apply advisory policy")
+    if vulns is not None:
+        dependencies = [
+            {
+                "name": name,
+                "version": "1.0",
+                "vulns": [{"id": vuln_id, "fix_versions": [], "aliases": [], "description": ""} for vuln_id in ids],
+            }
+            for name, ids in vulns.items()
+        ]
+        (tmp_path / "pip-audit.json").write_text(json.dumps({"dependencies": dependencies, "fixes": []}))
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "python").symlink_to(sys.executable)
+    summary = tmp_path / "summary.md"
+    env = {
+        "PATH": f"{bin_dir}{os.pathsep}{os.defpath}",
+        "RUNNER_TEMP": str(tmp_path),
+        "GITHUB_STEP_SUMMARY": str(summary),
+        **step["env"],
+    }
+    if known is not None:
+        env["KNOWN_AFFECTED"] = " ".join(known)
+    result = subprocess.run(["bash", "-e", "-c", step["run"]], env=env, capture_output=True, text=True)
+    return result, summary.read_text() if summary.exists() else ""
+
+
+def _known_affected():
+    # Names come from the workflow, so removing one as #145 clears it needs no test change.
+    return _dependencies_step("Apply advisory policy")["env"]["KNOWN_AFFECTED"].split()
+
+
+# Stand-in list for the rule tests; the workflow's own list may be empty once #145 lands.
+_LISTED = ("listed-a", "listed-b")
+
+
+def _main_shaped_report(known):
+    # pip-audit lists most advisories twice; clean-package stands for a package with none.
+    report = {name: ["PYSEC-2026-1", "PYSEC-2026-1"] for name in known}
+    report["clean-package"] = []
+    return report
+
+
+def test_advisory_policy_passes_when_only_known_packages_have_advisories(tmp_path):
+    known = _known_affected()
+    result, summary = _run_advisory_policy(tmp_path, _main_shaped_report(known))
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert summary.count("| known, #145 |") == len(known)
+    assert "**blocking**" not in summary
+
+
+def test_advisory_policy_passes_a_clean_report_with_an_empty_list(tmp_path):
+    # Where #145 leaves the gate: the step stays, KNOWN_AFFECTED is empty, and any advisory blocks.
+    result, summary = _run_advisory_policy(tmp_path, {"clean-package": []}, known=())
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "0 advisories in 0 packages; blocking: none; no advisories left: none" in summary
+
+
+def test_advisory_policy_fails_on_an_advisory_outside_the_known_list(tmp_path):
+    report = {**_main_shaped_report(_LISTED), "clean-package": ["GHSA-new"]}
+    result, summary = _run_advisory_policy(tmp_path, report, _LISTED)
+
+    assert result.returncode == 1
+    assert "| clean-package | 1.0 | GHSA-new | **blocking** |" in summary
+    assert "::error::clean-package 1.0 has advisories and is not in KNOWN_AFFECTED" in result.stdout
+
+
+def test_advisory_policy_reports_new_advisories_in_known_packages(tmp_path):
+    name = _LISTED[0]
+    report = _main_shaped_report(_LISTED)
+    report[name] = report[name] + ["GHSA-new"]
+    result, summary = _run_advisory_policy(tmp_path, report, _LISTED)
+
+    assert result.returncode == 0
+    assert f"| {name} | 1.0 | GHSA-new, PYSEC-2026-1 | known, #145 |" in summary
+    assert f"| {_LISTED[1]} | 1.0 | PYSEC-2026-1 | known, #145 |" in summary
+
+
+def test_advisory_policy_fails_when_a_known_package_is_clear(tmp_path):
+    name = _LISTED[-1]
+    result, summary = _run_advisory_policy(tmp_path, {**_main_shaped_report(_LISTED), name: []}, _LISTED)
+
+    assert result.returncode == 1
+    assert f"no advisories left: {name}" in summary
+    assert f"::error::{name} is in KNOWN_AFFECTED but has no advisories left" in result.stdout
+
+
+def test_advisory_policy_fails_without_a_report(tmp_path):
+    result, _ = _run_advisory_policy(tmp_path)
+
+    assert result.returncode == 1
+    assert "pip-audit.json" in result.stderr

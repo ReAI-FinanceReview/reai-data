@@ -1,11 +1,12 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-11-22T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-03T00:00:00Z -->
 
 # .github
 
 ## Purpose
 GitHub platform configuration. Currently holds only the CI workflow definitions that validate the
-database bootstrap and migration path on every pull request and on pushes to `main`.
+database bootstrap and migration path, the AGENTS.md guidance, and the dependency lock and
+advisories on every pull request and on pushes to `main`.
 
 ## Key Files
 None at this level.
@@ -38,6 +39,7 @@ Third-party actions are pinned to full commit SHAs rather than tags.
 `tests/test_ci_workflows.py`, `scripts/bootstrap_db.py`, `alembic/`.
 
 ### External
-GitHub Actions runners and the `pgvector/pgvector:pg17` service image.
+GitHub Actions runners, the `pgvector/pgvector:pg17` service image, PyPI (pip-audit via `uvx`) and
+the OSV API.
 
 <!-- MANUAL: hand-maintained; keep this marker as the last line and add notes to their section (root AGENTS.md) -->
