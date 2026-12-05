@@ -1,6 +1,7 @@
 from datetime import date
 import json
 from types import SimpleNamespace
+import unicodedata
 from unittest.mock import MagicMock
 
 import pyarrow as pa
@@ -45,6 +46,41 @@ def test_normalize_unicode_hangul_composed():
 
 def test_normalize_unicode_empty():
     assert normalize_unicode('') == ''
+
+def test_normalize_unicode_spreads_unit_symbols():
+    # NFC 는 단위기호를 펴지 않고 remove_special_chars 가 통째로 지운다 (#110).
+    assert normalize_unicode('500\u338f') == '500kg'  # ㎏
+    assert normalize_unicode('10\u33a1') == '10m2'  # ㎡
+    assert normalize_unicode('35\u2103') == '35\u00b0C'  # ℃
+
+def test_normalize_unicode_ports_listed_symbols_as_nfkc():
+    # 옮기는 범위를 표와 따로 적어 둔다 (#110). 표에서 문자가 빠지거나 범위가 줄면 실패한다.
+    # 나눗셈 빗금(U+2215)으로 펴지는 분수 단위는 빗금이 지워져 다른 단위가 되므로 옮기지 않는다.
+    ported = [*range(0x2024, 0x2027), 0x2103, 0x2109, *range(0x3380, 0x33E0)]
+    fraction_units = {0x33A7, 0x33A8, 0x33AE, 0x33AF, 0x33C6, 0x33DE, 0x33DF}  # ㎧ ㎨ ㎮ ㎯ ㏆ ㏞ ㏟
+    for code in ported:
+        char = chr(code)
+        expected = char if code in fraction_units else unicodedata.normalize('NFKC', char)
+        assert normalize_unicode(char) == expected, f'U+{code:04X}'
+
+def test_normalize_unicode_symbol_table_edges():
+    assert normalize_unicode('\u2024') == '.'  # 한 점 리더
+    assert normalize_unicode('\u2109') == '\u00b0F'  # ℉
+    assert normalize_unicode('\u3380') == 'pA'  # ㎀
+    assert normalize_unicode('\u33dd') == 'Wb'  # ㏝, 옮기는 마지막 단위
+    # 범위 바로 바깥의 호환 문자는 건드리지 않는다.
+    for code in (0x2023, 0x2027, 0x2102, 0x2108, 0x210A, 0x337F, 0x33E0):
+        assert normalize_unicode(chr(code)) == chr(code), f'U+{code:04X}'
+
+def test_normalize_unicode_spreads_ellipsis():
+    # 말줄임표가 지워지면 앞뒤 어절이 붙는다 (#110).
+    assert normalize_unicode('뜨고\u2026여러모로') == '뜨고...여러모로'
+    assert normalize_unicode('\u2025') == '..'
+
+def test_normalize_unicode_keeps_circled_and_parenthesized():
+    # ①은 \w 라 그대로 남고, ㈜를 '(주)'로 펴면 뒤 이름에 '주'가 붙으므로 옮기지 않는다.
+    assert normalize_unicode('\u2460') == '\u2460'  # ①
+    assert normalize_unicode('\u321c카카오뱅크') == '\u321c카카오뱅크'  # ㈜
 
 
 # ========================================
@@ -226,6 +262,41 @@ def test_cleaner_full_pipeline(tmp_synonyms, tmp_profanity):
     assert 'ㅋㅋㅋㅋ' not in result
     assert '[SLANG]' in result
     assert '[TEL]' in result
+
+
+@pytest.mark.parametrize(
+    ('text', 'expected'),
+    [
+        ('용량이 500\u338f 이라고 표시됨', '용량이 500kg 이라고 표시됨'),
+        ('온도가 35\u2103 로 나옴', '온도가 35C 로 나옴'),
+        ('매번 오류나뜨고\u2026여러모로 불편', '매번 오류나뜨고..여러모로 불편'),
+        # 분수 단위는 펴지 않고 지운다. 펴면 빗금이 지워져 '10ms'(밀리초)가 된다.
+        ('속도 10\u33a7 넘음', '속도 10 넘음'),
+    ],
+)
+def test_cleaner_keeps_units_and_ellipsis_boundaries(tmp_synonyms, tmp_profanity, text, expected):
+    # #110 회귀 가드: 정제 전 과정을 거쳐도 단위가 남고, 말줄임표 자리에서 어절이 붙지 않는다.
+    cleaner = ReviewCleaner(synonyms_path=tmp_synonyms, profanity_path=tmp_profanity)
+    assert cleaner.clean(text) == expected
+
+
+@pytest.mark.parametrize(
+    ('text', 'expected'),
+    [
+        # 펼친 단위(㎏ -> kg)가 앞뒤에 붙어도 계좌번호를 가린다 (#110 리뷰).
+        ('계좌 123-456-789012\u338f', '계좌 [ACC]kg'),
+        ('\u338f123-456-789012', 'kg[ACC]'),
+        # 같은 경계 문제로 #110 전에도 새던 형태다.
+        ('계좌 123-456-789012kg', '계좌 [ACC]kg'),
+        ('계좌 123-456-789012원', '계좌 [ACC]원'),
+        ('계좌123-456-789012로 보냄', '계좌[ACC]로 보냄'),
+        # 마지막 묶음이 3자리 미만인 날짜는 계좌가 아니다.
+        ('2026-12-05 업데이트', '20261205 업데이트'),
+    ],
+)
+def test_cleaner_masks_dashed_account_next_to_letters(tmp_synonyms, tmp_profanity, text, expected):
+    cleaner = ReviewCleaner(synonyms_path=tmp_synonyms, profanity_path=tmp_profanity)
+    assert cleaner.clean(text) == expected
 
 
 def test_cleaner_empty_text(tmp_synonyms, tmp_profanity):
