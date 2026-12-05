@@ -154,12 +154,11 @@ jobs:
 
       - name: Apply advisory policy
         env:
-          # Packages that had advisories on main when this gate was added (#144); #145 handles them.
-          # Remove a name when its package is clear (this step fails until you do). Add one only
-          # in its own reviewed change that links an issue. Policy: .github/workflows/AGENTS.md.
-          KNOWN_AFFECTED: >-
-            aiohttp anyio datasets filelock fsspec idna lxml mako multidict nltk pillow pygments
-            pytest sentence-transformers setuptools snorkel torch transformers werkzeug
+          # Empty since #145 cleared the packages that had advisories when this gate was added
+          # (#144), so any advisory fails this step. Add a name only in its own reviewed change
+          # that links an issue, and remove it when its package is clear (this step fails until
+          # you do). Keep the key and the step while empty. Policy: .github/workflows/AGENTS.md.
+          KNOWN_AFFECTED: ""
         run: |
           python - <<'PY'
           import json
@@ -169,9 +168,20 @@ jobs:
           known = set(os.environ["KNOWN_AFFECTED"].split())
           with open(os.path.join(os.environ["RUNNER_TEMP"], "pip-audit.json")) as f:
               report = json.load(f)
+          # The scan's --strict stops on a skipped dependency before writing a report, and an
+          # empty export audits nothing and still passes it. Check the scope here as well, so an
+          # empty KNOWN_AFFECTED never passes a scan that covered nothing or only part of the lock.
+          deps = report["dependencies"]
+          skipped = [dep for dep in deps if "skip_reason" in dep]
+          for dep in skipped:
+              print(f"::error::pip-audit skipped {dep['name']}: {dep['skip_reason']}")
+          if not deps:
+              print("::error::the pip-audit report lists no dependencies")
+          if skipped or not deps:
+              sys.exit(1)
           found = {}
-          for dep in report["dependencies"]:
-              ids = sorted({vuln["id"] for vuln in dep.get("vulns", [])})
+          for dep in deps:
+              ids = sorted({vuln["id"] for vuln in dep["vulns"]})
               if ids:
                   found[dep["name"]] = (dep["version"], ids)
           blocking = sorted(set(found) - known)
@@ -184,7 +194,7 @@ jobs:
               "|---|---|---|---|",
           ]
           for name, (version, ids) in sorted(found.items()):
-              policy = "known, #145" if name in known else "**blocking**"
+              policy = "known" if name in known else "**blocking**"
               lines.append(f"| {name} | {version} | {', '.join(ids)} | {policy} |")
           text = "\n".join(lines) + "\n"
           print(text)

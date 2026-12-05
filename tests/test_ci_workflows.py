@@ -134,10 +134,11 @@ def test_ci_checks_the_lock_and_advisories_without_a_database():
     assert known == sorted(set(known))
 
 
-def _run_advisory_policy(tmp_path, vulns=None, known=None):
+def _run_advisory_policy(tmp_path, vulns=None, known=None, extra=()):
     # Runs the committed policy step under bash -e, as GitHub does, against a report shaped
-    # like pip-audit's JSON. No report is written when vulns is None. known replaces the
-    # workflow's list, so the rules are tested apart from the names #145 removes.
+    # like pip-audit's JSON. No report is written when vulns is None; extra entries are
+    # appended to its dependencies as given. known replaces the workflow's list, so the rules
+    # are tested apart from whatever it holds.
     step = _dependencies_step("Apply advisory policy")
     if vulns is not None:
         dependencies = [
@@ -147,7 +148,7 @@ def _run_advisory_policy(tmp_path, vulns=None, known=None):
                 "vulns": [{"id": vuln_id, "fix_versions": [], "aliases": [], "description": ""} for vuln_id in ids],
             }
             for name, ids in vulns.items()
-        ]
+        ] + list(extra)
         (tmp_path / "pip-audit.json").write_text(json.dumps({"dependencies": dependencies, "fixes": []}))
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -166,11 +167,11 @@ def _run_advisory_policy(tmp_path, vulns=None, known=None):
 
 
 def _known_affected():
-    # Names come from the workflow, so removing one as #145 clears it needs no test change.
+    # Names come from the workflow, so adding or removing one needs no test change.
     return _dependencies_step("Apply advisory policy")["env"]["KNOWN_AFFECTED"].split()
 
 
-# Stand-in list for the rule tests; the workflow's own list may be empty once #145 lands.
+# Stand-in list for the rule tests; the workflow's own list is empty since #145.
 _LISTED = ("listed-a", "listed-b")
 
 
@@ -186,12 +187,12 @@ def test_advisory_policy_passes_when_only_known_packages_have_advisories(tmp_pat
     result, summary = _run_advisory_policy(tmp_path, _main_shaped_report(known))
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert summary.count("| known, #145 |") == len(known)
+    assert summary.count("| known |") == len(known)
     assert "**blocking**" not in summary
 
 
 def test_advisory_policy_passes_a_clean_report_with_an_empty_list(tmp_path):
-    # Where #145 leaves the gate: the step stays, KNOWN_AFFECTED is empty, and any advisory blocks.
+    # The gate since #145: the step stays, KNOWN_AFFECTED is empty, and any advisory blocks.
     result, summary = _run_advisory_policy(tmp_path, {"clean-package": []}, known=())
 
     assert result.returncode == 0, result.stdout + result.stderr
@@ -214,8 +215,8 @@ def test_advisory_policy_reports_new_advisories_in_known_packages(tmp_path):
     result, summary = _run_advisory_policy(tmp_path, report, _LISTED)
 
     assert result.returncode == 0
-    assert f"| {name} | 1.0 | GHSA-new, PYSEC-2026-1 | known, #145 |" in summary
-    assert f"| {_LISTED[1]} | 1.0 | PYSEC-2026-1 | known, #145 |" in summary
+    assert f"| {name} | 1.0 | GHSA-new, PYSEC-2026-1 | known |" in summary
+    assert f"| {_LISTED[1]} | 1.0 | PYSEC-2026-1 | known |" in summary
 
 
 def test_advisory_policy_fails_when_a_known_package_is_clear(tmp_path):
@@ -225,6 +226,35 @@ def test_advisory_policy_fails_when_a_known_package_is_clear(tmp_path):
     assert result.returncode == 1
     assert f"no advisories left: {name}" in summary
     assert f"::error::{name} is in KNOWN_AFFECTED but has no advisories left" in result.stdout
+
+
+def test_advisory_policy_fails_on_a_report_with_no_dependencies(tmp_path):
+    # An empty export audits nothing and pip-audit still exits 0; with an empty list the
+    # advisory rules alone would pass it.
+    result, summary = _run_advisory_policy(tmp_path, {}, known=())
+
+    assert result.returncode == 1
+    assert "::error::the pip-audit report lists no dependencies" in result.stdout
+    assert summary == ""
+
+
+def test_advisory_policy_fails_on_a_skipped_dependency(tmp_path):
+    # pip-audit writes a skipped dependency as name + skip_reason, with no vulns. The scan's
+    # --strict stops before such a report is written; this step does not rely on it.
+    skipped = {"name": "skipped-package", "skip_reason": "could not be resolved"}
+    result, summary = _run_advisory_policy(tmp_path, {"clean-package": []}, known=(), extra=[skipped])
+
+    assert result.returncode == 1
+    assert "::error::pip-audit skipped skipped-package: could not be resolved" in result.stdout
+    assert summary == ""
+
+
+def test_advisory_policy_fails_on_an_entry_without_vulns(tmp_path):
+    # vulns is read strictly: an entry that is neither audited nor skipped is not taken as clean.
+    result, _ = _run_advisory_policy(tmp_path, {"clean-package": []}, known=(), extra=[{"name": "odd", "version": "1.0"}])
+
+    assert result.returncode == 1
+    assert "KeyError: 'vulns'" in result.stderr
 
 
 def test_advisory_policy_fails_without_a_report(tmp_path):
