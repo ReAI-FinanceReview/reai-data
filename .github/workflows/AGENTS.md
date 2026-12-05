@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-03T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-05T00:00:00Z -->
 
 # .github/workflows
 
@@ -55,10 +55,11 @@ None.
      severity-rated alerts use the repository's Dependabot alerts (a repository setting, not a
      `dependabot.yml`; on, and covering these packages in `uv.lock`, when the gate was added). The
      list started as the packages that had advisories when the gate was added (#144), and #145
-     handles them. A name leaves only when its package is clear (bumped past its advisories), the
-     dependency is dropped, or #145 switches the package to ID-level entries; a package with an
-     advisory that lists no fixed version (snorkel, nltk and transformers when the gate was added)
-     cannot leave by a bump alone. When the list empties, keep the step with `KNOWN_AFFECTED: ""`:
+     handles them. A name leaves only when its package is clear (bumped past its advisories) or the
+     dependency is dropped; a package with an advisory that lists no fixed version (snorkel, nltk
+     and transformers when the gate was added) cannot leave by a bump alone. The step matches
+     package names only; listing single advisory IDs instead would take its own reviewed change,
+     with an issue, to the step, its tests and rules 2-3. When the list empties, keep the step with `KNOWN_AFFECTED: ""`:
      the scan step passes whenever it writes a report, so this step is what fails on advisories.
 
 ### Testing Requirements
