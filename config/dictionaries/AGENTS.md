@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-11-25T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-05T00:00:00Z -->
 
 # config/dictionaries
 
@@ -13,7 +13,7 @@ model provides, so cleansing output quality is directly tied to their contents.
 | File | Description |
 |------|-------------|
 | `synonyms.json` | Flat JSON map of surface form → canonical form, mostly banking-app brand variants (`"신한 슈퍼 SOL": "신한슈퍼솔"`). Wired in as `SYNONYMS_PATH` by `src/processing/cleanse.py:27` |
-| `profanity.json` | Flat JSON map of term → tag; tags are `[PROFANITY]`, `[CONTEMPT]`, `[STRONG_NEG]`, `[THREAT]`. Wired in as `PROFANITY_PATH` by `src/processing/cleanse.py:28` |
+| `profanity.json` | JSON map of term → tag, or term → `{"category": tag, "match": mode}` for a term that needs a word boundary (#92); tags are `[PROFANITY]`, `[CONTEMPT]`, `[STRONG_NEG]`, `[THREAT]`. Wired in as `PROFANITY_PATH` by `src/processing/cleanse.py:28` |
 | `stopwords.txt` | 52 low-signal Korean tokens, one per line (the file has no trailing newline, so `wc -l` under-reports by one) (`앱`, `어플`, `하다`, …). Currently not read by any code path |
 
 ## Subdirectories
@@ -22,11 +22,22 @@ None.
 ## For AI Agents
 
 ### Working In This Directory
-- Both JSON files are flat `{string: string}` maps — no nesting, no arrays. The loader assumes that
-  shape.
+- `synonyms.json` is a flat `{string: string}` map — no nesting, no arrays; its loader assumes that
+  shape. `profanity.json` values are either a tag string or an object with `category` (the tag)
+  and `match` (#92):
+  - `substring` (the default, and what a plain string value means): replaced anywhere inside an
+    eojeol, unless an ASCII letter, digit or `_` touches it. Right for terms that never occur
+    inside ordinary words (`ㅅㅂ`, `병신`, which are profanity even with endings attached).
+  - `word`: replaced only as a whole eojeol (`쳐`: `쳐 해` is tagged, `고쳐주세요` and
+    `고쳐 주세요` are not).
+  - `word_end`: replaced only at the end of an eojeol, with anything attached before it (`꺼져`:
+    `걍꺼져` is tagged, `꺼져요` and `꺼져서` are not; a casual `앱이 꺼져` still is).
+  An unknown `match` fails `ReviewCleaner` at load time. Before adding or relaxing a short term,
+  count its occurrences in the real corpus by position (whole eojeol, start, end, inside) and pick
+  the mode that keeps the true positives; `git log` on this file links the counts used so far.
 - Keep them UTF-8 without a BOM; the review corpus is Korean and encoding damage is silent.
 - Profanity tags are replacement tokens: `ReviewCleaner` substitutes the JSON value verbatim into
-  `refined_text` (`src/processing/cleanse.py:129-141`), and no code downstream branches on a
+  `refined_text` (`src/processing/cleanse.py:144-172`), and no code downstream branches on a
   specific tag. The one generic consumer is Gold ABSA's skip check, which strips every bracketed
   upper-case tag (regex `\[[A-Z_]+\]`, e.g. `[PROFANITY]`) before testing for Hangul
   (`_PLACEHOLDER_RE` in `src/gold/absa_analyzer.py`), so keep new tags in that shape: square
