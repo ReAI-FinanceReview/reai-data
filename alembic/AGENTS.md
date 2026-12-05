@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-11-22T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-05T00:00:00Z -->
 
 # alembic
 
@@ -12,7 +12,7 @@ by `alembic upgrade head`, and every later schema change is a hand-written revis
 
 | File | Description |
 |------|-------------|
-| `env.py` | Migration runner. Loads `.env`, resolves the DB URL, keeps `target_metadata = None` (autogenerate deliberately disabled), configures `compare_type` / `compare_server_default`, and runs offline or online with `NullPool` |
+| `env.py` | Migration runner. Loads `.env`, resolves the DB URL, keeps `target_metadata = None` (autogenerate deliberately disabled), configures `compare_type` / `compare_server_default`, and runs offline or online with `NullPool`. Applies `alembic.ini`'s logging with `disable_existing_loggers=False`, so a logger that exists before a migration stays enabled (#132); the root handlers and level still come from `alembic.ini` (WARN to stderr), so an in-process caller that reads INFO or DEBUG records sets the level itself |
 
 ## Subdirectories
 
