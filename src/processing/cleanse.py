@@ -116,6 +116,21 @@ def mask_pii(text: str) -> str:
     return text
 
 
+# 비속어 사전 항목의 매칭 모드 (#92). 값이 문자열이면 substring, 객체면
+# {"category": "[TAG]", "match": "<모드>"}. 모드마다 항목 앞뒤에 요구하는 경계다.
+# - substring: 앞뒤에 ASCII 영숫자·_만 없으면 어절 안 어디서든 치환한다. 이전에 쓰던
+#   flashtext 의 기본 경계와 같다(flashtext 는 한글을 경계로 보지 않아 한글 항목은
+#   부분 문자열로 매칭됐다).
+# - word: 독립 어절일 때만 치환한다('쳐 해'는 치환, '고쳐주세요'는 아님).
+# - word_end: 어절 끝에 올 때만 치환하고 앞에는 무엇이 붙어도 된다('걍꺼져'는 치환,
+#   '꺼져요'는 아님).
+_PROFANITY_BOUNDARIES = {
+    'substring': (r'(?<![0-9A-Za-z_])', r'(?![0-9A-Za-z_])'),
+    'word': (r'(?<!\w)', r'(?!\w)'),
+    'word_end': ('', r'(?!\w)'),
+}
+
+
 # =========================================================
 # ReviewCleaner: 8-step 정제 파이프라인 클래스
 # =========================================================
@@ -130,7 +145,7 @@ class ReviewCleaner:
 
     def __init__(self, synonyms_path: str, profanity_path: str):
         self._synonym_processor = self._load_synonyms(synonyms_path)
-        self._profanity_processor = self._load_profanity(profanity_path)
+        self._profanity_pattern, self._profanity_tags = self._load_profanity(profanity_path)
 
     def _load_synonyms(self, path: str) -> KeywordProcessor:
         processor = KeywordProcessor()
@@ -141,19 +156,35 @@ class ReviewCleaner:
             processor.add_keyword(wrong, correct)
         return processor
 
-    def _load_profanity(self, path: str) -> KeywordProcessor:
-        processor = KeywordProcessor()
+    def _load_profanity(self, path: str):
         with open(path, 'r', encoding='utf-8') as f:
             data = json.load(f)
-        # dict 형식: {"비속어": "[CATEGORY]", ...} — 카테고리 값을 그대로 사용
+        # dict 형식: {"비속어": "[CATEGORY]" 또는 {"category": ..., "match": ...}, ...}
         # list 형식: ["비속어", ...] — 하위 호환으로 [SLANG] 사용
-        if isinstance(data, dict):
-            for word, category in data.items():
-                processor.add_keyword(word, category)
-        else:
-            for word in data:
-                processor.add_keyword(word, '[SLANG]')
-        return processor
+        if not isinstance(data, dict):
+            data = {word: '[SLANG]' for word in data}
+        tags = {}
+        alternatives = []
+        for word, value in data.items():
+            if isinstance(value, str):
+                category, match = value, 'substring'
+            else:
+                category, match = value['category'], value.get('match', 'substring')
+            if match not in _PROFANITY_BOUNDARIES:
+                raise ValueError(f'profanity entry {word!r}: unknown match mode {match!r}')
+            tags[word] = category
+            before, after = _PROFANITY_BOUNDARIES[match]
+            alternatives.append((word, before + re.escape(word) + after))
+        if not alternatives:
+            return None, tags
+        # 한 위치에서는 가장 긴 항목이 먼저 맞도록 길이 내림차순으로 엮는다.
+        alternatives.sort(key=lambda item: len(item[0]), reverse=True)
+        return re.compile('|'.join(pattern for _, pattern in alternatives)), tags
+
+    def _mask_profanity(self, text: str) -> str:
+        if self._profanity_pattern is None:
+            return text
+        return self._profanity_pattern.sub(lambda m: self._profanity_tags[m.group(0)], text)
 
     def clean(self, text: str) -> str:
         """텍스트에 전체 정제 파이프라인을 적용한다."""
@@ -165,7 +196,7 @@ class ReviewCleaner:
         text = mask_pii(text)
         text = remove_special_chars(text)
         text = self._synonym_processor.replace_keywords(text)
-        text = self._profanity_processor.replace_keywords(text)
+        text = self._mask_profanity(text)
         text = normalize_whitespace(text)
         return text.strip()
 

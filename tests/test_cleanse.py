@@ -1,5 +1,6 @@
 from datetime import date
 import json
+import re
 from types import SimpleNamespace
 import unicodedata
 from unittest.mock import MagicMock
@@ -11,6 +12,8 @@ from uuid6 import uuid7
 from src.models.enums import ProcessingStatusType
 from src.models.review_preprocessed import ReviewPreprocessed
 from src.processing.cleanse import (
+    PROFANITY_PATH,
+    SYNONYMS_PATH,
     ReviewCleaner,
     ReviewCleaningPipeline,
     load_bronze_parquet,
@@ -318,6 +321,71 @@ def test_cleaner_profanity_dict_format(tmp_synonyms, tmp_profanity_dict):
     result = cleaner.clean('욕설A 이 앱은 별로')
     assert '[MASK]' in result
     assert '욕설A' not in result
+
+
+@pytest.fixture
+def tmp_profanity_modes(tmp_path):
+    # 매칭 모드별 항목 (#92). 문자열 값은 substring, 객체 값은 match 로 경계를 정한다.
+    data = {
+        "병신": "[PROFANITY]",
+        "ㅅㅂ": "[PROFANITY]",
+        "ㅉ": "[CONTEMPT]",
+        "ㅉㅉ": "[CONTEMPT]",
+        "꺼져": {"category": "[THREAT]", "match": "word_end"},
+        "쳐": {"category": "[PROFANITY]", "match": "word"},
+    }
+    (tmp_path / "profanity_modes.json").write_text(json.dumps(data, ensure_ascii=False))
+    return str(tmp_path / "profanity_modes.json")
+
+
+@pytest.mark.parametrize(
+    ('text', 'expected'),
+    [
+        # word_end: 어절 끝에서만 치환하고 앞은 붙어도 된다.
+        ('앱이 꺼져요', '앱이 꺼져요'),
+        ('걍꺼져 ㅗ', '걍[THREAT] ㅗ'),
+        ('계속 꺼져서 불편', '계속 꺼져서 불편'),
+        # word: 독립 어절일 때만 치환한다.
+        ('고쳐주세요', '고쳐주세요'),
+        ('고쳐 주세요', '고쳐 주세요'),
+        ('4시간이나 쳐 해', '4시간이나 [PROFANITY] 해'),
+        # substring(문자열 값): 어절 안에서도 치환한다.
+        ('이런병신같은앱', '이런[PROFANITY]같은앱'),
+        ('ㅅㅂㅅㅂ', '[PROFANITY][PROFANITY]'),
+        # 한 위치에서는 긴 항목이 먼저 맞는다.
+        ('ㅉㅉ 진짜', '[CONTEMPT] 진짜'),
+        # substring 도 ASCII 영숫자에 붙은 항목은 그대로 둔다(이전 flashtext 경계와 같음).
+        ('ㅅㅂa 3G병신', 'ㅅㅂa 3G병신'),
+    ],
+)
+def test_cleaner_profanity_match_modes(tmp_synonyms, tmp_profanity_modes, text, expected):
+    cleaner = ReviewCleaner(synonyms_path=tmp_synonyms, profanity_path=tmp_profanity_modes)
+    assert cleaner.clean(text) == expected
+
+
+def test_cleaner_rejects_unknown_profanity_match_mode(tmp_path, tmp_synonyms):
+    path = tmp_path / "profanity_bad.json"
+    path.write_text(json.dumps({"꺼져": {"category": "[THREAT]", "match": "exact"}}, ensure_ascii=False))
+    with pytest.raises(ValueError, match="unknown match mode"):
+        ReviewCleaner(synonyms_path=tmp_synonyms, profanity_path=str(path))
+
+
+@pytest.mark.parametrize(
+    ('text', 'tagged'),
+    [
+        ('어플이 꺼져요', False),
+        ('걍꺼져 ㅗ', True),
+        ('ai상담사 좀 꺼져라', True),
+        ('고쳐주세요', False),
+        ('점검을 4시간이나 쳐 해', True),
+    ],
+)
+def test_shipped_profanity_dictionary_matches_issue_92_cases(text, tagged):
+    # 배포되는 사전 자체를 검사한다. 위 시험들은 임시 사전을 쓰므로 사전 항목의 모드가
+    # 바뀌면 잡지 못한다.
+    cleaner = ReviewCleaner(synonyms_path=SYNONYMS_PATH, profanity_path=PROFANITY_PATH)
+    result = cleaner.clean(text)
+    assert bool(re.search(r'\[[A-Z_]+\]', result)) is tagged, result
 
 
 # ========================================
