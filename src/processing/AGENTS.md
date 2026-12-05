@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-04T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-05T00:00:00Z -->
 
 # src/processing
 
@@ -74,7 +74,7 @@ written from plain dicts, not `src/schemas/parquet/`), `src/models/enums.py`,
 `src/utils/minio_client.py`, `src/utils/logger.py`.
 
 ### External
-`emoji`, `flashtext`, `konlpy`, `pyarrow`, `sqlalchemy` (stdlib `re` / `unicodedata` for the
+`emoji`, `flashtext`, `pyarrow`, `sqlalchemy` (stdlib `re` / `unicodedata` for the
 core rules).
 
 <!-- MANUAL: hand-maintained; keep this marker as the last line and add notes to their section (root AGENTS.md) -->

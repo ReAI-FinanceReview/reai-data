@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-04T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-05T00:00:00Z -->
 
 # src/pipeline
 
@@ -52,8 +52,9 @@ None.
   becoming a paid LLM sweep over every `ANALYZED` row. Keep that guard in `run_steps`, not in
   `run_dept_assign`: `run_dept_assign(target_date=None)` is the backfill path that
   `scripts/assign_dept.py --backfill` calls (`scripts/assign_dept.py:54-60`).
-- Heavy modules are imported **inside** each step function so that, for example, `run_crawl` works
-  without `openai` or `konlpy` installed. Do not hoist those imports to module scope.
+- Project modules are imported **inside** each step function so that a step loads only what it
+  uses (for example, `run_crawl` imports only the crawler, never `cleanse.py` or the Gold
+  analyzers). Do not hoist those imports to module scope.
 - `run_preprocess` is deprecated: it emits a `DeprecationWarning` and returns failure. Route
   cleansing through `scripts/cleanse_reviews.py`.
 - Severity policy in the validator is deliberate — zero new reviews is a `warning`/`report`, while

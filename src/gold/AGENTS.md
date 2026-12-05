@@ -109,8 +109,10 @@ Database-backed tests need the Docker test database; start and connect it as des
 Mart output must also satisfy `docs/backend-datamart-contract.md`.
 
 ### Common Patterns
-- Analyzer modules are imported lazily inside `GoldOrchestrator.__init__` to isolate heavy optional
-  dependencies (`openai`, `konlpy`) from unrelated pipeline steps.
+- Analyzer modules are imported lazily inside `GoldOrchestrator.__init__`, so importing the
+  orchestrator does not load them. `openai` and `konlpy` are required dependencies that the analyzer
+  modules import behind `try/except ImportError`; without `konlpy`, ABSA falls back to dictionary
+  matching with a warning (`absa_analyzer.py` `_init_okt`).
 - The orchestrator commits once per `batch_size` chunk and rolls back the whole batch on an
   unexpected exception.
 
