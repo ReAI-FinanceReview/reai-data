@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-03T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
 
 # .github
 
@@ -22,12 +22,12 @@ None at this level.
 ### Working In This Directory
 - There is no issue/PR template, CODEOWNERS, or Dependabot config here yet; adding one is a
   deliberate change, not a side effect.
-- Workflow content is asserted by `tests/test_ci_workflows.py`, so CI changes need a matching test
+- Workflow content is asserted by `tests/unit/test_ci_workflows.py`, so CI changes need a matching test
   update.
 
 ### Testing Requirements
 ```bash
-PYTHONPATH=. uv run pytest tests/test_ci_workflows.py -q
+PYTHONPATH=. uv run pytest tests/unit/test_ci_workflows.py -q
 ```
 
 ### Common Patterns
@@ -36,7 +36,7 @@ Third-party actions are pinned to full commit SHAs rather than tags.
 ## Dependencies
 
 ### Internal
-`tests/test_ci_workflows.py`, `scripts/bootstrap_db.py`, `alembic/`.
+`tests/unit/test_ci_workflows.py`, `scripts/bootstrap_db.py`, `alembic/`.
 
 ### External
 GitHub Actions runners, the `pgvector/pgvector:pg17` service image, PyPI (pip-audit via `uvx`) and

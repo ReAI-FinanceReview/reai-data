@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-11-29T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
 
 # scripts
 
@@ -8,6 +8,11 @@ Thin executable entrypoints. Every script inserts the repository root into `sys.
 delegates to `src.pipeline.steps` (or `src.bootstrap_db` / `src.processing.cleanse` /
 `src.crawlers.app_version_backfill` / `src.crawlers.play_contract_check`). They exist so Airflow `BashOperator` tasks, CI jobs, and
 humans share the same code paths as the step CLI. No business logic belongs here.
+
+Beside them sit the banker init-dir service scripts (`start`, `stop`, `status` and `restart`, each
+as `.sh` and `.cmd`, with `service.conf` and `lib/service.mjs`). They run the one command in
+`service.conf` under a supervisor that writes rotated logs to `logs/`. This repository has no
+long-running service yet, so `command=` is empty and `./scripts/start.sh` exits 2.
 
 ## Key Files
 
@@ -25,9 +30,16 @@ humans share the same code paths as the step CLI. No business logic belongs here
 | `bootstrap_db.py` | Local DB reset/seed wrapper around `src.bootstrap_db.main` |
 | `backfill_app_version.py` | One-off fill of `app_reviews.app_version` from a store re-fetch (issue #125) via `backfill_app_versions` in `src.crawlers.app_version_backfill`. Dry-run by default, `--apply` to write, `--platform appstore\|playstore\|all`, `--config`. Prints a per-app report. Exit codes (`EXIT_CONFIRMED` / `EXIT_ERROR` / `EXIT_USAGE` / `EXIT_UNVERIFIED`, also in `--help`): `0` every miss is `unmatched_confirmed`; `1` an app's store request or DB write failed (`BackfillReport.has_errors`), which wins over `3`; `2` is argparse's usage error and nothing ran; `3` no errors but `unverified` targets remain (`BackfillReport.has_unverified`), so a later re-run may fill more. Not part of the DAG |
 | `check_play_contract.py` | Opt-in live check that the Play reviews answer still has the shape the client reads (issue #137), via `check_contract` in `src.crawlers.play_contract_check`; `--config`. Sends one first-page request per app in `playstore.contract_check.apps` to the live store and prints one JSON line of counts, ratios, failures and skipped checks as the last line of stdout (INFO log lines come before it, as for `crawl_reviews.py`), never review text, user names or raw bodies. Exit codes (`EXIT_OK` / `EXIT_DRIFT` / `EXIT_USAGE` / `EXIT_INCONCLUSIVE`, also in `--help`): `0` every app keeps the contract (a skipped reply ratio does not change that); `1` an app drifted, an unusable `playstore.reviews_url` included, which wins over `3` (an unexpected exception also exits `1`, with a traceback and no JSON line); `2` a bad argument (argparse) or a config the check cannot use: a missing or unreadable file, a YAML error, a missing `playstore.contract_check` key, or a value `contract_check_settings` rejects (a null block, no apps, a reply app not in `apps`, an unknown field, a ratio outside 0-1, a bad `page_size`, `reply_min_age_days` or `global.delay_between_requests`), and nothing was requested; `3` no drift, but no answer could be read for some app (`PlayRequestError`: connection, timeout, HTTP 429 / 5xx, TLS, or a PlayGatewayError left after the retries, which may be drift if it persists across runs). Not part of the DAG, pytest or CI; the runbook is in `src/crawlers/AGENTS.md` |
+| `start.sh` / `stop.sh` / `status.sh` / `restart.sh` | init-dir service scripts: start the `service.conf` command under a supervisor, stop it (SIGTERM, then SIGKILL after 10 s), report the supervisor and the child separately, or restart. Exit 0 success, 1 failure, 2 empty `command=`, 3 no Node 18+ |
+| `start.cmd` / `stop.cmd` / `status.cmd` / `restart.cmd` | The same scripts for Windows (CRLF) |
+| `service.conf` | `name=` (log and PID file name, `app`) and `command=` (one shell line run from the repo root), empty for now |
+| `README.md` | Usage of the service scripts, from the init-dir template (Korean) |
 
 ## Subdirectories
-None.
+
+| Directory | Purpose |
+|-----------|---------|
+| `lib/` | `service.mjs`, the supervisor behind the service scripts (see `lib/AGENTS.md`) |
 
 ## For AI Agents
 
@@ -45,14 +57,18 @@ None.
 
 ### Testing Requirements
 Most scripts have no dedicated tests; their coverage comes from the step layer
-(`tests/test_pipeline_steps.py`, `tests/test_cli_parsing.py`, `tests/test_cleanse.py`) and from
-`tests/test_bootstrap_db.py` / `tests/test_local_dev_setup.py` for the bootstrap path. Scripts
-that decide something themselves have a `tests/test_<script>_cli.py` that loads the file by path:
-`tests/test_assign_dept_cli.py`, `tests/test_eval_assignment_cli.py`,
-`tests/test_backfill_app_version_cli.py`, which runs `main()` against the test database and a
-local RSS server for exit codes 0/1/2/3 and the `--platform` mapping, and
-`tests/test_crawl_reviews_cli.py`, which runs `main()` the same way for exit codes 0/1/2 and the
-`--store` default, and `tests/test_check_play_contract_cli.py`, which runs `main()` against the
+(`tests/unit/test_pipeline_steps.py`, `tests/unit/test_cli_parsing.py`, `tests/unit/test_cleanse.py`,
+`tests/integration/test_cleanse_integration.py`) and from `tests/unit/test_bootstrap_db.py`,
+`tests/integration/test_bootstrap_db_integration.py` and `tests/unit/test_local_dev_setup.py` for
+the bootstrap path. Scripts that decide something themselves have a `test_<script>_cli.py` under
+`tests/unit/` (plus a `_integration` half under `tests/integration/` when `main()` needs the test
+database) that loads the file by path: `tests/unit/test_assign_dept_cli.py`,
+`tests/unit/test_eval_assignment_cli.py`, `tests/unit/test_backfill_app_version_cli.py` with
+`tests/integration/test_backfill_app_version_cli_integration.py`, which run `main()` (against the
+test database and a local RSS server in the integration half) for exit codes 0/1/2/3 and the
+`--platform` mapping, and `tests/unit/test_crawl_reviews_cli.py` with
+`tests/integration/test_crawl_reviews_cli_integration.py`, which run `main()` the same way for exit
+codes 0/1/2 and the `--store` default, and `tests/unit/test_check_play_contract_cli.py`, which runs `main()` against the
 local Play server and a raw-socket one for exit codes 0/1/2/3 and checks that no review text, user
 name or raw body reaches the output or the logs. After
 changing a script, run the corresponding step test plus a manual smoke run against the local stack.

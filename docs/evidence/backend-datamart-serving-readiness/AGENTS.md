@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-11-22T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
 
 # docs/evidence/backend-datamart-serving-readiness
 
@@ -33,7 +33,10 @@ None.
 The PR-safe portion of the proof:
 
 ```bash
-PYTHONPATH=. uv run pytest tests/test_backend_datamart_contract.py tests/test_backend_datamart_serving_readiness.py -q
+PYTHONPATH=. uv run pytest tests/unit/test_backend_datamart_contract.py \
+  tests/integration/test_backend_datamart_contract_integration.py \
+  tests/unit/test_backend_datamart_serving_readiness.py \
+  tests/integration/test_backend_datamart_serving_readiness_integration.py -q
 ```
 Database-backed tests need the Docker test database; start and connect it as described in
 `tests/AGENTS.md` (Testing Requirements).

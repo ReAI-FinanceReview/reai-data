@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-11-27T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
 
 # src/models
 
@@ -63,7 +63,8 @@ None.
 
 ### Testing Requirements
 ```bash
-PYTHONPATH=. uv run pytest tests/test_enums.py tests/test_database_schema.py -q
+PYTHONPATH=. uv run pytest tests/unit/test_enums.py tests/unit/test_database_schema.py \
+  tests/integration/test_database_schema_integration.py -q
 ```
 Database-backed tests need the Docker test database; start and connect it as described in
 `tests/AGENTS.md` (Testing Requirements).

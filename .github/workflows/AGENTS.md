@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-05T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
 
 # .github/workflows
 
@@ -13,7 +13,7 @@ dependency advisories.
 
 | File | Description |
 |------|-------------|
-| `bootstrap-db.yml` | Job `bootstrap-db` on `pull_request`, `push: main`, and `workflow_dispatch`. Runs a `pgvector/pgvector:pg17` service (SHA-pinned) on 5432, Python 3.12 + `uv sync --frozen`, then: single-head check → drop/recreate `public` + `alembic upgrade head` → `alembic current --check-heads` → `scripts/bootstrap_db.py` → head check again → focused pytest subset. A second job, `agents-docs` ("Check AGENTS.md guidance"), runs `tests/test_agents_docs.py` with no database. A third job, `dependencies` ("Check dependency lock and advisories"), runs `uv lock --check`, then pip-audit 2.10.1 (OSV) on the exported lock with pip-audit's own environment held to releases at least 7 days old, then the advisory policy step; it needs no database and runs no `uv sync`. The audit covers the project dependencies and the dev group as they install on Linux; the export has no extras or other dependency groups, so a new one needs its own export flag. The Windows-only `colorama` and `tzdata` are not audited |
+| `bootstrap-db.yml` | Job `bootstrap-db` on `pull_request`, `push: main`, and `workflow_dispatch`. Runs a `pgvector/pgvector:pg17` service (SHA-pinned) on 5432, Python 3.12 + `uv sync --frozen`, then: single-head check → drop/recreate `public` + `alembic upgrade head` → `alembic current --check-heads` → `scripts/bootstrap_db.py` → head check again → focused pytest subset. A second job, `agents-docs` ("Check AGENTS.md guidance"), runs `tests/unit/test_agents_docs.py` with no database. A third job, `dependencies` ("Check dependency lock and advisories"), runs `uv lock --check`, then pip-audit 2.10.1 (OSV) on the exported lock with pip-audit's own environment held to releases at least 7 days old, then the advisory policy step; it needs no database and runs no `uv sync`. The audit covers the project dependencies and the dev group as they install on Linux; the export has no extras or other dependency groups, so a new one needs its own export flag. The Windows-only `colorama` and `tzdata` are not audited |
 
 ## Subdirectories
 None.
@@ -27,11 +27,12 @@ None.
   migration branch will fail CI here first.
 - Both `DATABASE_URL` and `TEST_DATABASE_URL` point at the same CI service database, and the
   workflow drops the `public` schema — never point these at anything shared.
-- CI runs only the bootstrap-focused tests (`test_ci_workflows.py`, `test_bootstrap_db.py`,
-  `test_local_dev_setup.py`, `test_alembic_config.py`) in `bootstrap-db`, and the DB-free AGENTS.md
-  guard (`test_agents_docs.py`) in its own `agents-docs` job. The Gold/mart suites are not covered here; run them locally against
+- CI runs only the bootstrap-focused tests (`tests/unit/test_ci_workflows.py`,
+  `tests/unit/test_bootstrap_db.py`, `tests/integration/test_bootstrap_db_integration.py`,
+  `tests/unit/test_local_dev_setup.py`, `tests/unit/test_alembic_config.py`) in `bootstrap-db`, and
+  the DB-free AGENTS.md guard (`tests/unit/test_agents_docs.py`) in its own `agents-docs` job. The Gold/mart suites are not covered here; run them locally against
   the Docker test stack.
-- `tests/test_ci_workflows.py` asserts the contents of this file — update the test in the same
+- `tests/unit/test_ci_workflows.py` asserts the contents of this file — update the test in the same
   change. It also runs the committed advisory policy step against crafted pip-audit reports.
 - The `dependencies` job's failure policy (#144):
   1. **Lock.** `uv lock --check` fails (exit 1) when `uv.lock` disagrees with `pyproject.toml`: a
@@ -67,7 +68,7 @@ None.
 
 ### Testing Requirements
 ```bash
-PYTHONPATH=. uv run pytest tests/test_ci_workflows.py -q
+PYTHONPATH=. uv run pytest tests/unit/test_ci_workflows.py -q
 ```
 
 ### Common Patterns

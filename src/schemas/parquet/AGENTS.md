@@ -38,11 +38,12 @@ None.
 
 ### Testing Requirements
 ```bash
-PYTHONPATH=. uv run pytest tests/test_parquet_schemas.py tests/test_parquet_writer.py -q
+PYTHONPATH=. uv run pytest tests/unit/test_parquet_schemas.py tests/unit/test_parquet_writer.py -q
 ```
-No test compares the two stores' records field by field: `tests/test_crawler_consistency.py` uses
-stand-in records rather than `AppReviewSchema`. For the Play Store, `tests/test_bronze_loading.py`
-checks the `app_version` mapping, and `tests/test_playstore_reviews.py` runs `PlayStoreCrawler.run`
+No test compares the two stores' records field by field: `tests/unit/test_crawler_consistency.py` uses
+stand-in records rather than `AppReviewSchema`. For the Play Store, `tests/integration/test_bronze_loading.py`
+checks the `app_version` mapping, and `tests/integration/test_playstore_reviews_integration.py` runs
+`PlayStoreCrawler.run`
 into a real MinIO bucket and checks the Bronze record fields it writes.
 
 ### Common Patterns

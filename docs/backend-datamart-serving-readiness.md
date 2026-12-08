@@ -24,7 +24,8 @@ PYTHONPATH=. uv run pytest -q
 Targeted readiness proof:
 
 ```bash
-PYTHONPATH=. uv run pytest -q tests/test_backend_datamart_serving_readiness.py
+PYTHONPATH=. uv run pytest -q tests/unit/test_backend_datamart_serving_readiness.py \
+  tests/integration/test_backend_datamart_serving_readiness_integration.py
 ```
 
 ## Manual live crawl smoke

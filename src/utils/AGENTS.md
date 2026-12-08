@@ -30,7 +30,7 @@ None.
 - These modules must not import from `src/crawlers/`, `src/gold/`, `src/loaders/`, or
   `src/processing/`. Utilities depend downward only (`src/models/`, `src/schemas/`).
 - `PathResolver` resolves `config/paths.yml`, but no production code uses it — only
-  `tests/test_path_resolver.py`. MinIO object keys are built at their call sites
+  `tests/unit/test_path_resolver.py`. MinIO object keys are built at their call sites
   (`BaseCrawler.save_daily_batch` in `src/crawlers/base_crawler.py`,
   `src/processing/cleanse.py:239-244,263-267`) in the
   bucket named by `MINIO_BUCKET`; the crawler's Bronze key and the cleanse step's Bronze prefix must
@@ -46,7 +46,7 @@ None.
 
 ### Testing Requirements
 ```bash
-PYTHONPATH=. uv run pytest tests/test_path_resolver.py tests/test_parquet_writer.py tests/test_minio_client.py -q
+PYTHONPATH=. uv run pytest tests/unit/test_path_resolver.py tests/unit/test_parquet_writer.py tests/unit/test_minio_client.py -q
 ```
 `tests/conftest.py` provides `temp_dir`, `temp_parquet_dir`, and `temp_bronze_dir` so tests write to
 throwaway directories instead of the configured medallion paths.

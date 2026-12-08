@@ -1,4 +1,4 @@
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-05T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
 
 # reai-data
 
@@ -24,21 +24,25 @@ Parquet, while state, index, and analytics tables live in PostgreSQL (pgvector).
 | `.env.example` | Full environment template (DATABASE_URL, MINIO_*, OPENAI_API_KEY, ENABLE_PARQUET_WRITE) |
 | `.env.local.example` | Minimal local-stack env matching `docker-compose.yml` |
 | `reai.vuerd.json` | ERD source (vuerd format) for the physical schema |
-| `.gitignore` | Ignores `.env`, `data/`, `logs/` among others, and blanket-ignores `*.md` and `*.sql` (see below) |
+| `.gitignore` | Ignores `.env`, `data/`, `logs/` among others, and blanket-ignores `*.md` and `*.sql` (see below); re-includes `scripts/lib/`, which the packaging rule `lib/` would drop, and the Markdown in `work/`, `mockup/` and `KB/` |
+| `.gitattributes` | Keeps the init-dir `.cmd` wrappers (`scripts/*.cmd`, `tests/run.cmd`) CRLF in every checkout |
 
 ## Subdirectories
 
 | Directory | Purpose |
 |-----------|---------|
 | `src/` | All application code: crawlers, processing, gold analytics, loaders, models, pipeline (see `src/AGENTS.md`) |
-| `scripts/` | Thin CLI entrypoints invoked by Airflow and by humans (see `scripts/AGENTS.md`) |
+| `scripts/` | Thin CLI entrypoints invoked by Airflow and by humans, plus the banker init-dir service scripts, whose `command=` is still empty (see `scripts/AGENTS.md`) |
 | `dags/` | Airflow DAG definition for the daily ETL run (see `dags/AGENTS.md`) |
-| `tests/` | pytest suite; requires a real PostgreSQL database (see `tests/AGENTS.md`) |
+| `tests/` | pytest suite in `unit/` (no service) and `integration/` (real test PostgreSQL), run per suite by `./tests/run.sh` (see `tests/AGENTS.md`) |
 | `sql/` | Immutable schema snapshots and seed reference data (see `sql/AGENTS.md`) |
 | `alembic/` | Versioned schema migrations on top of the schema v4 baseline (see `alembic/AGENTS.md`) |
 | `config/` | YAML runtime config, app-id lists, and NLP dictionaries (see `config/AGENTS.md`) |
 | `docs/` | Contracts, runbooks, policies, and plan/spec history (see `docs/AGENTS.md`) |
 | `.github/` | GitHub Actions CI (see `.github/AGENTS.md`) |
+| `work/` | Files the user hands to a coding agent (banker init-dir); never secrets. Content only, so no `AGENTS.md`; see `work/README.md` |
+| `mockup/` | Mockup files (banker init-dir). Content only, so no `AGENTS.md`; see `mockup/README.md` |
+| `KB/` | Secondary knowledge base for what the user should know outside the OMC/OMX wikis (banker init-dir), indexed in `KB/README.md`. Content only, so no `AGENTS.md` |
 
 ## For AI Agents
 
@@ -53,7 +57,8 @@ Parquet, while state, index, and analytics tables live in PostgreSQL (pgvector).
   names it lists are negated; the other tracked `.md`/`.sql` files stay tracked only because ignore
   rules never apply to a file that is already tracked. A new doc, plan, spec, seed file, or
   revision `.sql` is therefore left out of `git add .` without warning — add it with `git add -f`
-  (or add a negation) and confirm with `git status` before committing.
+  (or add a negation) and confirm with `git status` before committing. The same holds for a new
+  ADR in `docs/adr/`; Markdown under `work/`, `mockup/` and `KB/` is negated and needs no `-f`.
 - Never read or write `.env`; use `.env.example` / `.env.local.example` as the source of truth for
   which variables exist.
 - `OPENAI_API_KEY` is needed by the Gold analyze step (embedding generation fails without it,
@@ -65,14 +70,17 @@ Parquet, while state, index, and analytics tables live in PostgreSQL (pgvector).
 The suite tests against real PostgreSQL — SQLite substitutes and mocked databases are not accepted
 (see `tests/conftest.py`). Start the Docker test database and run pytest as `tests/AGENTS.md`
 (Testing Requirements) describes; that file holds the one canonical command, and the other
-`AGENTS.md` files only name the modules to pass to it.
+`AGENTS.md` files only name the modules to pass to it. Tests are split by what they need:
+`tests/unit/` runs with no service and `tests/integration/` needs the test database;
+`./tests/run.sh` runs both suites from `tests/tests.conf` and prints one line per suite.
 
 Markers registered by `pytest_configure` in `tests/conftest.py`: `slow`, `integration`,
 `requires_db`.
 CI (`.github/workflows/bootstrap-db.yml`) runs only the bootstrap-focused subset
-(`tests/test_ci_workflows.py tests/test_bootstrap_db.py tests/test_local_dev_setup.py
-tests/test_alembic_config.py`) and, in a separate DB-free job, the AGENTS.md guard
-(`tests/test_agents_docs.py`); a third DB-free job checks the lock and dependency advisories (no
+(`tests/unit/test_ci_workflows.py tests/unit/test_bootstrap_db.py
+tests/integration/test_bootstrap_db_integration.py tests/unit/test_local_dev_setup.py
+tests/unit/test_alembic_config.py`) and, in a separate DB-free job, the AGENTS.md guard
+(`tests/unit/test_agents_docs.py`); a third DB-free job checks the lock and dependency advisories (no
 pytest).
 
 ### Common Patterns
@@ -109,7 +117,7 @@ boundary is documented in `docs/backend-datamart-contract.md`.
   the section it belongs to rather than below the marker.
 - `Updated:` in the header is bumped whenever a file's content changes, formatting-only
   edits included. `Generated:` records first authorship and stays fixed.
-- `tests/test_agents_docs.py` is the guard: it asserts the `.gitignore` negation still
+- `tests/unit/test_agents_docs.py` is the guard: it asserts the `.gitignore` negation still
   wins (and stays out of agent-tool dot-directories such as `.claude/`), the header is present and the MANUAL marker appears once as the last line, each
   parent link points at the nearest `AGENTS.md` above it, every `path:line` citation
   resolves to a file and every line number in it (ranges and lists included) is inside
@@ -119,7 +127,30 @@ boundary is documented in `docs/backend-datamart-contract.md`.
   "Check AGENTS.md guidance" job, so a code change that strands a citation, renames a file a
   Key Files table names, or adds an undocumented directory fails there. It cannot tell that a still-valid line number now points at
   different code, so a citation edited by hand still deserves a look.
-- `tests/fixtures/` is the one directory deliberately without its own file; it is data
-  only, and `DIRS_WITHOUT_GUIDANCE` in that test records the exemption.
+- `tests/fixtures/`, `docs/adr/`, `work/`, `mockup/` and `KB/` deliberately have no file of their
+  own: they hold data or documents, not code. Their parent's Subdirectories table describes them,
+  and `DIRS_WITHOUT_GUIDANCE` in that test records the exemption.
+- The `프로젝트 폴더 (banker init-dir)` block just above the MANUAL marker is written by
+  banker init-dir (`init-dir apply`), which rewrites it from the folders on disk; put notes
+  outside it. A first `apply` appends the block after the MANUAL marker, which the guard
+  rejects; move it above the marker once, and later runs update it where it is. A fresh clone
+  has no `logs/` (ignored), so `init-dir status` reports the block as stale there until
+  `init-dir apply` creates `logs/`; the block itself does not change.
+
+<!-- USER:OMX:POLICY:START -->
+<!-- banker:init-dir:start -->
+## 프로젝트 폴더 (banker init-dir)
+
+이 프로젝트의 관리 폴더와 목적. 해당하는 파일은 그 폴더에 둔다. 이 블록은 init-dir 이 다시 쓴다(직접 고치지 않음).
+
+- `logs/`: 서비스 로그. 표준 출력은 `<이름>.out.log`, 표준 오류는 `<이름>.err.log` 로 나눠 저장. 100MB 마다 로테이션, 스트림마다 현재 파일 포함 최대 7개
+- `scripts/`: 서비스 관리 스크립트. `./scripts/start.sh`, `./scripts/stop.sh`, `./scripts/status.sh`, `./scripts/restart.sh` 로 실행(Windows 는 같은 이름의 `.cmd`). 실행할 명령은 `scripts/service.conf` 의 `command=`
+- `work/`: 사용자와 상호작용하는 작업공간. 사용자가 코딩 에이전트에게 전달할 파일을 여기에 둠. 비밀값 금지
+- `mockup/`: 목업 파일을 관리하는 공간
+- `tests/`: 단위 시험(`tests/unit/`)과 통합 시험(`tests/integration/`) 스크립트. `./tests/run.sh`(Windows `tests\run.cmd`)가 스위트마다 한 줄로 결과를 간결하게 출력. 스위트 명령은 `tests/tests.conf`
+- `docs/`: 문서를 관리하는 영역. evidence와 ADR도 포함하여 보관한다.
+- `KB/`: knowledge base. OMC 나 OMX 위키 밖에서 사용자가 알고 있어야 할 내용을 보관하는 2차 위키. 색인은 `KB/README.md`
+<!-- banker:init-dir:end -->
+<!-- USER:OMX:POLICY:END -->
 
 <!-- MANUAL: hand-maintained; keep this marker as the last line and add notes to their section (root AGENTS.md) -->

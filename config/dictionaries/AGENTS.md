@@ -40,7 +40,7 @@ None.
   an unknown `match`, or a tag not shaped like the ones below. Before adding or relaxing a short
   term, count its occurrences in the real corpus by position (whole eojeol, start, end, inside),
   pick the mode that keeps the true positives, and add the cases to the shipped-dictionary test in
-  `tests/test_cleanse.py`. The counts behind the current modes are in PR #97 (`쳐`, `미친`) and
+  `tests/unit/test_cleanse.py`. The counts behind the current modes are in PR #97 (`쳐`, `미친`) and
   PR #161 (`꺼져`, `꺼져라`, `쳐`); `git log -- config/dictionaries/profanity.json` lists both.
 - All profanity terms are joined into one regular expression tried at every position, so cleansing
   cost grows with the number of terms. That is negligible at tens of terms; measure before loading a
@@ -67,7 +67,7 @@ None.
   column, so it cannot hold what `profanity.json` now says.
 
 ### Testing Requirements
-Most of `tests/test_cleanse.py` writes its own temporary dictionaries. One test loads the shipped
+Most of `tests/unit/test_cleanse.py` writes its own temporary dictionaries. One test loads the shipped
 `profanity.json` and pins the #92 cases (`꺼져`, `꺼져라`, `쳐`); other edits are not covered
 automatically. Verify with a real cleansing run over a known Bronze partition:
 

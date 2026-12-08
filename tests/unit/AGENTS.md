@@ -1,0 +1,61 @@
+<!-- Parent: ../AGENTS.md -->
+<!-- Generated: 2026-12-08T00:00:00Z | Updated: 2026-12-08T00:00:00Z -->
+
+# tests/unit
+
+## Purpose
+Tests that need no service: no database, no MinIO and no live store. Many still run real code over
+real HTTP against the local servers in `../conftest.py` (`appstore_rss_server`,
+`play_reviews_server`, `raw_answer_server`), and some replace collaborators with `MagicMock`. A
+module named here may have an `_integration` half in `../integration/` for the tests that need the
+test database; the docstrings of both halves name each other.
+
+## Key Files
+
+| File | Description |
+|------|-------------|
+| `test_backend_datamart_contract.py` | The mart contract document `docs/backend-datamart-contract.md` is complete |
+| `test_backend_datamart_serving_readiness.py` | The manual serving-readiness smoke runbook is actionable |
+| `test_cleanse.py` | Bronze → Silver cleansing rules, dictionaries (one test loads the shipped `profanity.json` and pins the #92 cases), PII masking |
+| `test_gold_absa_analyzer.py` | Keyword/sentiment/category extraction, negation, embedding fallback |
+| `test_gold_action_analyzer.py` | Attention/action rules, Snorkel labeling functions, LLM summary |
+| `test_gold_aggregator.py` | Fact table + serving mart UPSERT semantics |
+| `test_gold_embedding_generator.py` | Embedding generation, retries on rate limits and the pending-row limit, with mocked collaborators |
+| `test_gold_orchestrator.py` | CLEANED → ANALYZED/FAILED state machine and retry policy with mocked sessions; the SKIPPED cases are in `../integration/` |
+| `test_gold_dept_assigner.py` | Rule and LLM department assigners, org-path expansion, tie-breaking |
+| `test_assign_dept_cli.py` / `test_eval_assignment_cli.py` | Argument contracts for `scripts/assign_dept.py` and `scripts/eval_assignment.py` |
+| `test_batch_loader.py` | A missing absolute Parquet path fails without MinIO; the MinIO object key keeps its prefix |
+| `test_app_version_backfill.py` | `app_version` backfill (issue #125) without the database: shared id/version extraction, App Store fetch over HTTP against the local RSS server (gaps, early stop, HTTP error, empty feed, feed end), Play fetch over HTTP against the local Play server (tokens, the twice-requested end, an end left unconfirmed when the second answer has a token, failed requests as `error`), Play paging decisions and the twice-requested Play end (`play_end_stop_reason`, `confirm_play_end`) |
+| `test_backfill_app_version_cli.py` | `scripts/backfill_app_version.py`: an unknown `--platform` exits with a code of its own, and `--help` documents the exit codes |
+| `test_appstore_rss.py` | Shared App Store RSS reader (issue #127) over HTTP against the local RSS server: empty pages read past, the `on_page` stop, a failed request, the app-metadata entry, `read_outcome` |
+| `test_playstore_reviews.py` | Play reviews client (issue #133) over HTTP against the local Play server: first, next, last and empty page, HTTP errors, retries on HTTP 429 / 5xx, dropped connections and PlayGatewayError, the linear backoff, a review quoting that name read at once, a TLS failure raised at once, timeout, malformed bodies, reviews missing a required field, which failures raise `PlayRequestError`, error messages that never quote the body and transport errors named by class only against the raw-socket server (issue #137), field extraction, the default TLS context left alone on import |
+| `test_play_contract_check.py` | Play contract check (issue #137) over HTTP against the local Play server: a full page, each `min_filled_ratio` field at and just below its minimum, moved and wrongly typed optional fields, an unpaired reply either way, the next-page token on a full page, a time the client cannot convert, newest-first order (also across a DST change, under `TZ=America/New_York`), the reply ratio over aged reviews and its skip, an empty page, a moved required field, HTTP 404 as drift, no answer after the retries as inconclusive, the precedence of drift over inconclusive, the wait between apps, every rejected setting value (the delay between apps included); review times are relative to now, except the DST case's fixed instants |
+| `test_check_play_contract_cli.py` | `scripts/check_play_contract.py` `main()`: exit codes 0/1/2/3 (1 over 3 and for an unusable URL; 2 for argparse, a config the check cannot use, a missing file and a YAML error) and no review text, user name or raw body in its output or DEBUG logs, against the local Play server and the raw-socket one |
+| `test_crawl_outcome.py` | `playstore_failure` (every Play app empty) on Play review dicts, and an unknown store failing without crawling |
+| `test_crawl_reviews_cli.py` | `scripts/crawl_reviews.py`: an unknown `--store` is argparse's usage error |
+| `test_crawler_consistency.py` | `save_daily_batch` failure cleanup with mocks: a failed upload opens no DB session, a failed commit deletes the uploaded object, empty records do nothing |
+| `test_database_schema.py` | `sql/schema_v4.sql` exists |
+| `test_parquet_schemas.py` / `test_parquet_writer.py` | Pydantic Parquet schemas and writer partitioning |
+| `test_path_resolver.py` | `${VAR}` substitution and medallion path resolution |
+| `test_minio_client.py` | MinIO/S3 wrapper behavior |
+| `test_pipeline_steps.py` / `test_pipeline_failures.py` | Step dispatch and dead-letter queries |
+| `test_cli_parsing.py` | argparse contract |
+| `test_bootstrap_db.py` / `test_alembic_config.py` / `test_local_dev_setup.py` / `test_ci_workflows.py` | Bootstrap, migration config, compose files, and GitHub workflow contract |
+| `test_airflow_dag_validation_wiring.py` / `test_airflow_readiness_docs.py` | DAG wiring and readiness-doc contract |
+| `test_enums.py` | Central ENUM definitions |
+| `test_agents_docs.py` | Guards for the AGENTS.md tree: ignore rules, headers, parent links, citation line ranges, and per-directory coverage |
+
+## For AI Agents
+
+### Working In This Directory
+- A test that comes to need the test database or the test MinIO moves to `../integration/`; the
+  sorting rule is in `../AGENTS.md`.
+- The repo root is `Path(__file__).resolve().parents[2]`.
+
+### Testing Requirements
+```bash
+./tests/run.sh unit
+```
+That runs `uv run python -m pytest -q tests/unit`; see `../AGENTS.md` (Testing Requirements).
+
+<!-- MANUAL: hand-maintained; keep this marker as the last line and add notes to their section (root AGENTS.md) -->

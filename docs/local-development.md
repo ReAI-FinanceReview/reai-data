@@ -131,7 +131,8 @@ run the focused contract suite against the Docker test database:
 ```bash
 docker compose -f docker-compose.test.yml up -d test-postgres
 TEST_DATABASE_URL="${TEST_DATABASE_URL:-postgresql://testuser:testpass@localhost:5433/testdb}" \
-PYTHONPATH=. uv run pytest tests/test_backend_datamart_contract.py -q
+PYTHONPATH=. uv run pytest tests/unit/test_backend_datamart_contract.py \
+  tests/integration/test_backend_datamart_contract_integration.py -q
 ```
 
 This suite seeds upstream analyzed review rows, invokes the real `aggregate`
