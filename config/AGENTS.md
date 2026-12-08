@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-05T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
 
 # config
 
@@ -50,7 +50,7 @@ environment variables, and `paths.yml` only references them via `${VARIABLE}` pl
 - `output.*` in `crawler_config.yml` describes the legacy CSV dump path. The production Bronze and
   Silver locations are not configured in this directory: their MinIO object keys are built in code
   (`BaseCrawler.save_daily_batch` in `src/crawlers/base_crawler.py` writes `bronze/app_reviews/...`;
-  `src/processing/cleanse.py:188-193,212-216` reads Bronze and writes `silver/reviews/...`) inside
+  `src/processing/cleanse.py:237-242,261-265` reads Bronze and writes `silver/reviews/...`) inside
   the bucket named by `MINIO_BUCKET`.
 - `paths.yml` and `PathResolver` / `get_medallion_paths()` are not used by any code under `src/`,
   `scripts/`, or `dags/` — only `tests/test_path_resolver.py` imports them. Adding a location to
