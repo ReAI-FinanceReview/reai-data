@@ -413,6 +413,22 @@ def test_shipped_profanity_dictionary_matches_issue_92_cases(text, expected):
     assert cleaner.clean(text) == expected
 
 
+@pytest.mark.parametrize(
+    ('text', 'expected'),
+    [
+        # 말줄임표는 정규화에서 '..'로 펴져(#110) 어절을 나눈다. 그래서 뒤에 붙은 '꺼져'도
+        # 어절 끝이 되어 '앱이 꺼져'와 같은 알려진 한계에 걸린다.
+        ('앱이 자꾸 꺼져\u2026진짜 짜증', '앱이 자꾸 [THREAT]..진짜 짜증'),
+        ('점검을 4시간이나 쳐\u2026해', '점검을 4시간이나 [PROFANITY]..해'),
+        # 항목 안에 끼운 기호는 '씨.발'처럼 잡지 않는다.
+        ('씨\u2026발 앱', '씨..발 앱'),
+    ],
+)
+def test_shipped_profanity_dictionary_after_ellipsis(text, expected):
+    cleaner = ReviewCleaner(synonyms_path=SYNONYMS_PATH, profanity_path=PROFANITY_PATH)
+    assert cleaner.clean(text) == expected
+
+
 # ========================================
 # Bronze 로더 / Silver 라이터 / Pipeline
 # ========================================

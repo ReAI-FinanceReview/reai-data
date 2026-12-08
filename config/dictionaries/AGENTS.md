@@ -34,7 +34,8 @@ None.
     and `쳐다보지도` are not). Known false positive: typing-sense `쳐` written as its own eojeol
     (`비번 다시 쳐 봐도`) is tagged too.
   - `word_end`: replaced only at the end of an eojeol, with anything attached before it (`꺼져`:
-    `걍꺼져` is tagged, `꺼져요` and `꺼져서` are not; a casual `앱이 꺼져` still is).
+    `걍꺼져` is tagged, `꺼져요` and `꺼져서` are not; a casual `앱이 꺼져` still is, and so is
+    `꺼져…진짜`, because normalization turns `…` into `..`).
   `ReviewCleaner` fails at load time on an empty term, an object without exactly those two keys,
   an unknown `match`, or a tag not shaped like the ones below. Before adding or relaxing a short
   term, count its occurrences in the real corpus by position (whole eojeol, start, end, inside),
