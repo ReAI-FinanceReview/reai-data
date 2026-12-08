@@ -168,7 +168,6 @@ class ReviewCleaner:
         # list 형식: ["비속어", ...] — 하위 호환으로 [SLANG] 사용
         if not isinstance(data, dict):
             data = {word: '[SLANG]' for word in data}
-        tags = {}
         alternatives = []
         # 사전을 잘못 고치면 조용히 다르게 정제하지 않고 적재 때 실패한다.
         for word, value in data.items():
@@ -189,20 +188,23 @@ class ReviewCleaner:
                 )
             if match not in _PROFANITY_BOUNDARIES:
                 raise ValueError(f'profanity entry {word!r}: unknown match mode {match!r}')
-            tags[word.lower()] = category
             before, after = _PROFANITY_BOUNDARIES[match]
-            alternatives.append((word, before + re.escape(word) + after))
+            alternatives.append((word, before + re.escape(word) + after, category))
         if not alternatives:
-            return None, tags
+            return None, []
         # 한 위치에서는 가장 긴 항목이 먼저 맞도록 길이 내림차순으로 엮는다.
         alternatives.sort(key=lambda item: len(item[0]), reverse=True)
-        regex = re.compile('|'.join(pattern for _, pattern in alternatives), re.IGNORECASE)
-        return regex, tags
+        # 항목마다 그룹을 하나 두고, 맞은 그룹 번호로 태그를 찾는다. 대소문자를 무시하면
+        # 맞은 원문('aſs')이 항목('ass')과 달라 원문으로는 태그를 찾을 수 없다.
+        regex = re.compile(
+            '|'.join(f'({pattern})' for _, pattern, _ in alternatives), re.IGNORECASE
+        )
+        return regex, [category for _, _, category in alternatives]
 
     def _mask_profanity(self, text: str) -> str:
         if self._profanity_pattern is None:
             return text
-        return self._profanity_pattern.sub(lambda m: self._profanity_tags[m.group(0).lower()], text)
+        return self._profanity_pattern.sub(lambda m: self._profanity_tags[m.lastindex - 1], text)
 
     def clean(self, text: str) -> str:
         """텍스트에 전체 정제 파이프라인을 적용한다."""

@@ -32,7 +32,7 @@ None.
 - `PathResolver` resolves `config/paths.yml`, but no production code uses it — only
   `tests/test_path_resolver.py`. MinIO object keys are built at their call sites
   (`BaseCrawler.save_daily_batch` in `src/crawlers/base_crawler.py`,
-  `src/processing/cleanse.py:237-242,261-265`) in the
+  `src/processing/cleanse.py:239-244,263-267`) in the
   bucket named by `MINIO_BUCKET`; the crawler's Bronze key and the cleanse step's Bronze prefix must
   stay in agreement. Do not hardcode local filesystem paths such as `data/` or `/mnt/nas/...`.
 - `MINIO_ENDPOINT` selects the backend: `host:9000` (no scheme) targets MinIO, unset/empty targets

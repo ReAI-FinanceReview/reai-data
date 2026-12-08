@@ -333,6 +333,7 @@ def tmp_profanity_modes(tmp_path):
         "꺼져": {"category": "[THREAT]", "match": "word_end"},
         "쳐": {"category": "[PROFANITY]", "match": "word"},
         "tlqkf": "[PROFANITY]",
+        "sibal": "[PROFANITY]",
     }
     (tmp_path / "profanity_modes.json").write_text(json.dumps(data, ensure_ascii=False))
     return str(tmp_path / "profanity_modes.json")
@@ -364,6 +365,9 @@ def tmp_profanity_modes(tmp_path):
         # 대소문자는 flashtext 처럼 무시한다.
         ('TLQKF 앱', '[PROFANITY] 앱'),
         ('Tlqkf앱', '[PROFANITY]앱'),
+        # 대소문자를 무시하면 맞은 원문이 항목과 다를 수 있다(긴 s, 점 없는 i).
+        ('\u017fibal 앱', '[PROFANITY] 앱'),
+        ('s\u0131bal 앱', '[PROFANITY] 앱'),
     ],
 )
 def test_cleaner_profanity_match_modes(tmp_synonyms, tmp_profanity_modes, text, expected):
