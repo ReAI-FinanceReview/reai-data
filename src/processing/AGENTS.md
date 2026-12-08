@@ -1,11 +1,11 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-05T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
 
 # src/processing
 
 ## Purpose
 Bronze → Silver cleansing (issue #14). Normalizes raw Korean review text into `refined_text` in the
-order `ReviewCleaner.clean()` applies them (`cleanse.py:162-170`): Unicode normalization, emoji
+order `ReviewCleaner.clean()` applies them (`cleanse.py:213-221`): Unicode normalization, emoji
 removal, repeated-character reduction, PII masking, special-character stripping, synonym
 canonicalization, profanity tagging, whitespace collapsing. Output is written as Silver Parquet and
 the review's `processing_status` advances `RAW → CLEANED`.
@@ -51,7 +51,8 @@ None.
 
 ### Testing Requirements
 `tests/test_cleanse.py` builds temporary
-synonym/profanity JSON files per test. Its duplicate-drop test writes Bronze objects to the test
+synonym/profanity JSON files per test, except one test that loads the shipped `profanity.json` to
+pin the #92 cases. Its duplicate-drop test writes Bronze objects to the test
 MinIO (`minio_bucket`) and commits `review_master_index` rows; `tests/test_crawl_outcome.py` runs the
 same path end to end, cleansing the Bronze partition a retried crawl wrote.
 

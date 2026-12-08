@@ -11,6 +11,8 @@ from uuid6 import uuid7
 from src.models.enums import ProcessingStatusType
 from src.models.review_preprocessed import ReviewPreprocessed
 from src.processing.cleanse import (
+    PROFANITY_PATH,
+    SYNONYMS_PATH,
     ReviewCleaner,
     ReviewCleaningPipeline,
     load_bronze_parquet,
@@ -318,6 +320,117 @@ def test_cleaner_profanity_dict_format(tmp_synonyms, tmp_profanity_dict):
     result = cleaner.clean('욕설A 이 앱은 별로')
     assert '[MASK]' in result
     assert '욕설A' not in result
+
+
+@pytest.fixture
+def tmp_profanity_modes(tmp_path):
+    # 매칭 모드별 항목 (#92). 문자열 값은 substring, 객체 값은 match 로 경계를 정한다.
+    data = {
+        "병신": "[PROFANITY]",
+        "ㅅㅂ": "[PROFANITY]",
+        "ㅉ": "[CONTEMPT]",
+        "ㅉㅉ": "[CONTEMPT]",
+        "꺼져": {"category": "[THREAT]", "match": "word_end"},
+        "쳐": {"category": "[PROFANITY]", "match": "word"},
+        "tlqkf": "[PROFANITY]",
+        "sibal": "[PROFANITY]",
+    }
+    (tmp_path / "profanity_modes.json").write_text(json.dumps(data, ensure_ascii=False))
+    return str(tmp_path / "profanity_modes.json")
+
+
+@pytest.mark.parametrize(
+    ('text', 'expected'),
+    [
+        # word_end: 어절 끝에서만 치환하고 앞은 붙어도 된다.
+        ('앱이 꺼져요', '앱이 꺼져요'),
+        ('걍꺼져 ㅗ', '걍[THREAT] ㅗ'),
+        ('계속 꺼져서 불편', '계속 꺼져서 불편'),
+        # word: 독립 어절일 때만 치환한다.
+        ('고쳐주세요', '고쳐주세요'),
+        ('고쳐 주세요', '고쳐 주세요'),
+        ('4시간이나 쳐 해', '4시간이나 [PROFANITY] 해'),
+        # word 의 뒤 경계: 어절 맨 앞의 쳐 뒤에 글자가 붙으면 그대로 둔다.
+        ('쳐다보지도 않음', '쳐다보지도 않음'),
+        ('비번을 쳐서 넣음', '비번을 쳐서 넣음'),
+        # 알려진 한계: 입력한다는 뜻의 쳐도 띄어 쓰면 독립 어절이라 치환된다.
+        ('비번 다시 쳐 봐도 안돼요', '비번 다시 [PROFANITY] 봐도 안돼요'),
+        # substring(문자열 값): 어절 안에서도 치환한다.
+        ('이런병신같은앱', '이런[PROFANITY]같은앱'),
+        ('ㅅㅂㅅㅂ', '[PROFANITY][PROFANITY]'),
+        # 한 위치에서는 긴 항목이 먼저 맞는다.
+        ('ㅉㅉ 진짜', '[CONTEMPT] 진짜'),
+        # substring 도 ASCII 영숫자에 붙은 항목은 그대로 둔다(이전 flashtext 경계와 같음).
+        ('ㅅㅂa 3G병신', 'ㅅㅂa 3G병신'),
+        # 대소문자는 flashtext 처럼 무시한다.
+        ('TLQKF 앱', '[PROFANITY] 앱'),
+        ('Tlqkf앱', '[PROFANITY]앱'),
+        # 대소문자를 무시하면 맞은 원문이 항목과 다를 수 있다(긴 s, 점 없는 i).
+        ('\u017fibal 앱', '[PROFANITY] 앱'),
+        ('s\u0131bal 앱', '[PROFANITY] 앱'),
+    ],
+)
+def test_cleaner_profanity_match_modes(tmp_synonyms, tmp_profanity_modes, text, expected):
+    cleaner = ReviewCleaner(synonyms_path=tmp_synonyms, profanity_path=tmp_profanity_modes)
+    assert cleaner.clean(text) == expected
+
+
+@pytest.mark.parametrize(
+    ('data', 'message'),
+    [
+        ({"꺼져": {"category": "[THREAT]", "match": "exact"}}, "unknown match mode"),
+        # match 가 빠지거나 키 이름이 틀리면 substring 으로 떨어지지 않고 실패한다.
+        ({"꺼져": {"category": "[THREAT]"}}, "exactly"),
+        ({"꺼져": {"category": "[THREAT]", "mode": "word_end"}}, "exactly"),
+        ({"꺼져": {"category": "[THREAT]", "match": "word_end", "note": "x"}}, "exactly"),
+        ({"꺼져": None}, "exactly"),
+        # 태그는 Gold 스킵 검사가 지우는 [UPPER_CASE] 모양이어야 한다.
+        ({"꺼져": {"category": "[Threat]", "match": "word_end"}}, "UPPER_CASE"),
+        ({"꺼져": {"category": 5, "match": "word_end"}}, "UPPER_CASE"),
+        ({"꺼져": "THREAT"}, "UPPER_CASE"),
+        # 빈 항목은 모든 자리에 태그를 끼운다.
+        ({"": "[PROFANITY]"}, "must not be empty"),
+    ],
+)
+def test_cleaner_rejects_malformed_profanity_entry(tmp_path, tmp_synonyms, data, message):
+    path = tmp_path / "profanity_bad.json"
+    path.write_text(json.dumps(data, ensure_ascii=False))
+    with pytest.raises(ValueError, match=message):
+        ReviewCleaner(synonyms_path=tmp_synonyms, profanity_path=str(path))
+
+
+@pytest.mark.parametrize(
+    ('text', 'expected'),
+    [
+        ('어플이 꺼져요', '앱이 꺼져요'),
+        ('걍꺼져 ㅗ', '걍[THREAT] ㅗ'),
+        ('ai상담사 좀 꺼져라', 'ai상담사 좀 [THREAT]'),
+        ('고쳐주세요', '고쳐주세요'),
+        ('고쳐 주세요', '고쳐 주세요'),
+        ('점검을 4시간이나 쳐 해', '점검을 4시간이나 [PROFANITY] 해'),
+    ],
+)
+def test_shipped_profanity_dictionary_matches_issue_92_cases(text, expected):
+    # 배포되는 사전 자체를 검사한다. 위 시험들은 임시 사전을 쓰므로 사전 항목의 모드가
+    # 바뀌면 잡지 못한다. 짧은 항목을 더하거나 모드를 바꾸면 여기에 사례를 더한다.
+    cleaner = ReviewCleaner(synonyms_path=SYNONYMS_PATH, profanity_path=PROFANITY_PATH)
+    assert cleaner.clean(text) == expected
+
+
+@pytest.mark.parametrize(
+    ('text', 'expected'),
+    [
+        # 말줄임표는 정규화에서 '..'로 펴져(#110) 어절을 나눈다. 그래서 뒤에 붙은 '꺼져'도
+        # 어절 끝이 되어 '앱이 꺼져'와 같은 알려진 한계에 걸린다.
+        ('앱이 자꾸 꺼져\u2026진짜 짜증', '앱이 자꾸 [THREAT]..진짜 짜증'),
+        ('점검을 4시간이나 쳐\u2026해', '점검을 4시간이나 [PROFANITY]..해'),
+        # 항목 안에 끼운 기호는 '씨.발'처럼 잡지 않는다.
+        ('씨\u2026발 앱', '씨..발 앱'),
+    ],
+)
+def test_shipped_profanity_dictionary_after_ellipsis(text, expected):
+    cleaner = ReviewCleaner(synonyms_path=SYNONYMS_PATH, profanity_path=PROFANITY_PATH)
+    assert cleaner.clean(text) == expected
 
 
 # ========================================

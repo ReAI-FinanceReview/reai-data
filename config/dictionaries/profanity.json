@@ -26,5 +26,7 @@
 "카악퉤": "[CONTEMPT]",
 "ㅉㅉ": "[CONTEMPT]",
 "ㅉ": "[CONTEMPT]",
-"꺼져": "[THREAT]"
+"꺼져": {"category": "[THREAT]", "match": "word_end"},
+"꺼져라": {"category": "[THREAT]", "match": "word_end"},
+"쳐": {"category": "[PROFANITY]", "match": "word"}
 }

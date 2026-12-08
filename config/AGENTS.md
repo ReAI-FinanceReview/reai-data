@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-05T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
 
 # config
 
@@ -50,7 +50,7 @@ environment variables, and `paths.yml` only references them via `${VARIABLE}` pl
 - `output.*` in `crawler_config.yml` describes the legacy CSV dump path. The production Bronze and
   Silver locations are not configured in this directory: their MinIO object keys are built in code
   (`BaseCrawler.save_daily_batch` in `src/crawlers/base_crawler.py` writes `bronze/app_reviews/...`;
-  `src/processing/cleanse.py:188-193,212-216` reads Bronze and writes `silver/reviews/...`) inside
+  `src/processing/cleanse.py:239-244,263-267` reads Bronze and writes `silver/reviews/...`) inside
   the bucket named by `MINIO_BUCKET`.
 - `paths.yml` and `PathResolver` / `get_medallion_paths()` are not used by any code under `src/`,
   `scripts/`, or `dags/` — only `tests/test_path_resolver.py` imports them. Adding a location to
@@ -61,8 +61,9 @@ environment variables, and `paths.yml` only references them via `${VARIABLE}` pl
 
 ### Testing Requirements
 `tests/test_path_resolver.py` covers placeholder substitution and medallion path building;
-`tests/test_cleanse.py` builds its own temporary dictionaries rather than reading these files, so
-dictionary edits need a manual cleansing run to verify.
+`tests/test_cleanse.py` mostly builds its own temporary dictionaries; one test loads the shipped
+`profanity.json` and pins the #92 cases. Other dictionary edits need a manual cleansing run to
+verify.
 
 ```bash
 PYTHONPATH=. uv run pytest tests/test_path_resolver.py -q
