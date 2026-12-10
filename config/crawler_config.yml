@@ -16,6 +16,12 @@ appstore:
   # 리뷰를 하나도 못 읽은 앱이 연달아 이 수에 닿으면 RSS 장애로 보고 남은 App Store 앱은 조회하지 않음.
   # 크롤은 빈 피드와 첫 리뷰 전에 실패한 요청을 세고 그 스토어 단계를 실패로 끝냄. 백필은 빈 피드만 셈
   max_consecutive_empty_feeds: 3
+  # 리뷰가 있어야 할 쪽(1쪽, 또는 꽉 찬 쪽 다음 쪽)이 HTTP 200에 리뷰 없이 오면 다시 묻는 횟수와 간격. 평소 크롤 전용이고
+  # 코드 기본값은 없음(백필은 다시 묻지 않음). n번째 재시도 전 n × backoff 초를 기다리므로 한 쪽은 최대 retries + 1번
+  # 요청하고 backoff × retries × (retries + 1) / 2 초(지금 값이면 4번, 60초)를 기다림. 덜 찬 쪽 다음의 빈 쪽은 피드의
+  # 정상 끝이라 다시 묻지 않음. RSS 장애 때는 위 max_consecutive_empty_feeds 가 앱 수를 묶음
+  empty_page_retries: 3
+  empty_page_retry_backoff_seconds: 10
   
 # Play Store 크롤러 설정
 playstore:

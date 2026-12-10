@@ -17,13 +17,21 @@ OUTCOME_SKIPPED_AFTER_EMPTY_FEEDS = 'skipped_after_empty_feeds'  # App Store: no
 
 @dataclass
 class AppCrawlResult:
-    """One app's crawl: reviews taken from the store (``fetched``) and those not yet loaded (``new``)."""
+    """One app's crawl: reviews taken from the store (``fetched``) and those not yet loaded (``new``).
+
+    App Store apps also carry their RSS request counts (Issue #130): ``requests`` made, retries
+    included; ``empty_responses``, the answers without a review entry; and ``recovered_pages``, the
+    pages that came back empty and then had reviews on a retry. Play leaves them at 0.
+    """
 
     app_id: str
     outcome: str
     fetched: int = 0
     new: int = 0
     detail: Optional[str] = None
+    requests: int = 0
+    empty_responses: int = 0
+    recovered_pages: int = 0
 
 
 @dataclass
@@ -46,6 +54,9 @@ class StoreCrawlSummary:
             'failure': self.failure,
             'fetched': sum(app.fetched for app in self.apps),
             'new': sum(app.new for app in self.apps),
+            'requests': sum(app.requests for app in self.apps),
+            'empty_responses': sum(app.empty_responses for app in self.apps),
+            'recovered_pages': sum(app.recovered_pages for app in self.apps),
             'storage_path': self.storage_path,
             'warnings': [
                 f'{app.app_id}: {app.outcome}' + (f' ({app.detail})' if app.detail else '')
