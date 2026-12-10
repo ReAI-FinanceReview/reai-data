@@ -25,6 +25,7 @@ test database; the docstrings of both halves name each other.
 | `test_gold_embedding_generator.py` | Embedding generation, retries on rate limits and the pending-row limit, with mocked collaborators |
 | `test_gold_orchestrator.py` | CLEANED → ANALYZED/FAILED state machine and retry policy with mocked sessions; the SKIPPED cases are in `../integration/` |
 | `test_gold_dept_assigner.py` | Rule and LLM department assigners, org-path expansion, tie-breaking |
+| `test_llm_smoke_cli.py` | `scripts/llm_smoke.py` sends nothing without `REAI_LIVE_LLM=1` (the client points at a closed local port, so a leaked call would exit 1, not the refusal's 2), `--role` is required, `--help` documents the exit codes |
 | `test_assign_dept_cli.py` / `test_eval_assignment_cli.py` | Argument contracts for `scripts/assign_dept.py` and `scripts/eval_assignment.py` |
 | `test_batch_loader.py` | A missing absolute Parquet path fails without MinIO; the MinIO object key keeps its prefix |
 | `test_app_version_backfill.py` | `app_version` backfill (issue #125) without the database: shared id/version extraction, App Store fetch over HTTP against the local RSS server (gaps, early stop, HTTP error, empty feed, feed end), Play fetch over HTTP against the local Play server (tokens, the twice-requested end, an end left unconfirmed when the second answer has a token, failed requests as `error`), Play paging decisions and the twice-requested Play end (`play_end_stop_reason`, `confirm_play_end`) |

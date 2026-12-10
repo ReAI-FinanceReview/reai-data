@@ -7,7 +7,8 @@
 Tests that need the real test PostgreSQL database, and for a few also the test MinIO
 (`minio_bucket`). They use the database fixtures in `../conftest.py`, so every test here depends on
 `test_db_url`, except `test_pipeline_integration.py`, which is here for its
-`@pytest.mark.integration`. A module whose name ends in `_integration` is the database half of a
+`@pytest.mark.integration`, and `test_llm_smoke_cli_integration.py`, which uses only the local
+Responses API server (`openai_api_server`, used only from this folder). A module whose name ends in `_integration` is the database half of a
 module in `../unit/`; the docstrings of both halves name each other.
 
 ## Key Files
@@ -34,6 +35,7 @@ module in `../unit/`; the docstrings of both halves name each other.
 | `test_database_schema_integration.py` | Schema objects created by `schema_v4.sql` |
 | `test_pipeline_cli_validation.py` | `--target-date` validation |
 | `test_pipeline_integration.py` | Preprocess smoke run; skipped unless `DATABASE_URL` is set, and then it runs on that database, not the test one |
+| `test_llm_smoke_cli_integration.py` | `scripts/llm_smoke.py` `run_smoke` against the local Responses API server with a dummy key: the request per role (effort, output cap, no sampling field, structured output for `dept_assign`), the report, the raw body saved as the fixture, a body holding the key not saved, an empty answer and a rejected parameter as exit 1 |
 | `test_bootstrap_db_integration.py` | Bootstrap against the test database: the seed files are safe to re-run, the seeded open links match the crawl id files, an explicit database URL wins over the environment for Alembic, migrations leave earlier loggers enabled |
 
 ## For AI Agents
