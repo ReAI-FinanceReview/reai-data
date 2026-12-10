@@ -7,7 +7,7 @@
 | `tests/unit/` | 단위 시험. 외부 서비스 없이 빠르게 끝나는 것 |
 | `tests/integration/` | 통합 시험. 시험 DB(`test_db_url`)나 시험 MinIO(`minio_bucket`)가 필요한 것 |
 
-- 이 저장소의 분류 규칙은 `tests/AGENTS.md` 에 있다. 픽스처 closure에 `test_db_url` 이나 `minio_bucket` 이 있거나 `@pytest.mark.integration` 이 붙은 시험만 `tests/integration/` 에 둔다. 로컬 HTTP 서버나 임시 파일을 쓰는 시험도 DB와 MinIO가 필요 없으면 `tests/unit/` 에 둔다
+- 이 저장소의 분류 규칙은 `tests/AGENTS.md` 에 있다. 픽스처 closure에 `test_db_url` 이나 `minio_bucket` 이 있거나 `@pytest.mark.integration`, `@pytest.mark.requires_db` 가 붙은 시험만 `tests/integration/` 에 둔다. `tests/unit/conftest.py` 가 이 규칙을 검사해, 어긋난 단위 시험이 있으면 실행을 멈추고(종료 4) 그 시험을 알려 준다. 로컬 HTTP 서버나 임시 파일을 쓰는 시험도 DB와 MinIO가 필요 없으면 `tests/unit/` 에 둔다
 
 - 실행: `./tests/run.sh`(Windows `tests\run.cmd`). 스위트 이름을 주면 그것만(`./tests/run.sh unit`)
 - 스위트 설정: `tests.conf` 에 `<스위트>=<명령>`. 프로젝트 폴더에서 셸로 실행

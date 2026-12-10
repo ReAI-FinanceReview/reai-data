@@ -1,4 +1,4 @@
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-10T00:00:00Z -->
 
 # reai-data
 
@@ -71,7 +71,8 @@ The suite tests against real PostgreSQL — SQLite substitutes and mocked databa
 (see `tests/conftest.py`). Start the Docker test database and run pytest as `tests/AGENTS.md`
 (Testing Requirements) describes; that file holds the one canonical command, and the other
 `AGENTS.md` files only name the modules to pass to it. Tests are split by what they need:
-`tests/unit/` runs with no service and `tests/integration/` needs the test database;
+`tests/unit/` runs with no service and `tests/integration/` needs the test database (the guard in
+`tests/unit/conftest.py` stops a unit run that collects a test using a service);
 `./tests/run.sh` runs both suites from `tests/tests.conf` and prints one line per suite.
 
 Markers registered by `pytest_configure` in `tests/conftest.py`: `slow`, `integration`,
@@ -81,7 +82,7 @@ CI (`.github/workflows/bootstrap-db.yml`) runs only the bootstrap-focused subset
 tests/integration/test_bootstrap_db_integration.py tests/unit/test_local_dev_setup.py
 tests/unit/test_alembic_config.py`) and, in a separate DB-free job, the AGENTS.md guard
 (`tests/unit/test_agents_docs.py`); a third DB-free job checks the lock and dependency advisories (no
-pytest).
+pytest), and a fourth collects all of `tests/unit` so that guard covers every unit module.
 
 ### Common Patterns
 - Every component takes `config_path: str = "config/crawler_config.yml"` and builds its own

@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-12-08T00:00:00Z | Updated: 2026-12-08T00:00:00Z -->
+<!-- Generated: 2026-12-08T00:00:00Z | Updated: 2026-12-10T00:00:00Z -->
 
 # tests/unit
 
@@ -14,6 +14,8 @@ test database; the docstrings of both halves name each other.
 
 | File | Description |
 |------|-------------|
+| `conftest.py` | Collection guard: a test here whose fixture closure has `test_db_url` or `minio_bucket`, or that carries `@pytest.mark.integration` / `@pytest.mark.requires_db`, stops the run with pytest's usage error (exit code 4), and the error names each such test with its fixture or marker. The names are `SERVICE_FIXTURES` / `SERVICE_MARKERS`; the fixtures stay in `../conftest.py` |
+| `test_unit_service_guard.py` | The guard above, run by pytest in a subprocess on a small tree under `tmp_path`: direct, indirect, `usefixtures`, parametrized, function- and class-marker cases stop both a run and `--collect-only` and are named once each, and service tests under `integration/` still run. Also fails when `../conftest.py` no longer defines a listed fixture |
 | `test_backend_datamart_contract.py` | The mart contract document `docs/backend-datamart-contract.md` is complete |
 | `test_backend_datamart_serving_readiness.py` | The manual serving-readiness smoke runbook is actionable |
 | `test_cleanse.py` | Bronze → Silver cleansing rules, dictionaries (one test loads the shipped `profanity.json` and pins the #92 cases), PII masking |
@@ -49,7 +51,12 @@ test database; the docstrings of both halves name each other.
 
 ### Working In This Directory
 - A test that comes to need the test database or the test MinIO moves to `../integration/`; the
-  sorting rule is in `../AGENTS.md`.
+  sorting rule is in `../AGENTS.md`, and `conftest.py` stops any unit run that collects a test
+  breaking it. git follows renames, so a branch that changed an old `tests/test_<module>.py` lands
+  its new tests, without a conflict, in whichever half git finds more similar: `test_<module>.py`
+  here or `../integration/test_<module>_integration.py`. After such a merge, check both halves
+  and move each new test to the side the rule puts it on; the guard only catches service tests
+  left here, not service-free tests left in `../integration/`.
 - The repo root is `Path(__file__).resolve().parents[2]`.
 
 ### Testing Requirements

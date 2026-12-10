@@ -93,6 +93,24 @@ def test_ci_runs_the_agents_docs_guard_without_a_database():
     assert "PYTHONPATH=. uv run pytest tests/unit/test_agents_docs.py" in run_commands
 
 
+def test_ci_checks_unit_test_placement_without_a_service():
+    # Collecting tests/unit runs the guard in tests/unit/conftest.py over every unit module; the
+    # bootstrap job runs only a few of them. The guard's own tests also catch a renamed service
+    # fixture. Neither opens a connection, so the job has no service and no database URL.
+    job = load_bootstrap_workflow()["jobs"]["unit-placement"]
+    uses = {step["name"]: step.get("uses") for step in job["steps"]}
+    run_commands = "\n".join(step["run"] for step in job["steps"] if "run" in step)
+
+    assert "services" not in job
+    assert "env" not in job
+    assert uses["Check out repository"] == "actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd"
+    assert uses["Set up Python"] == "actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405"
+    assert uses["Set up uv"] == "astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b"
+    assert "uv sync --frozen" in run_commands
+    assert "PYTHONPATH=. uv run pytest --collect-only -q tests/unit" in run_commands
+    assert "PYTHONPATH=. uv run pytest tests/unit/test_unit_service_guard.py" in run_commands
+
+
 def _dependencies_step(name):
     job = load_bootstrap_workflow()["jobs"]["dependencies"]
     return next(step for step in job["steps"] if step["name"] == name)
