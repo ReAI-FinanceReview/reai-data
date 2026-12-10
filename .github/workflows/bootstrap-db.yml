@@ -210,3 +210,33 @@ jobs:
               print(f"::error::{name} is in KNOWN_AFFECTED but has no advisories left; remove it")
           sys.exit(1 if blocking or stale else 0)
           PY
+
+  unit-placement:
+    # Collecting tests/unit runs the guard in tests/unit/conftest.py over every unit module (the
+    # bootstrap job runs only a few): a test there that uses the test database or the test object
+    # storage stops collection. Collection opens no connection, so this job needs no service.
+    name: Check unit test placement
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Collect unit tests
+        run: PYTHONPATH=. uv run pytest --collect-only -q tests/unit
+
+      - name: Run unit placement guard tests
+        run: PYTHONPATH=. uv run pytest tests/unit/test_unit_service_guard.py

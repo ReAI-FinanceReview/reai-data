@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-10T00:00:00Z -->
 
 # tests
 
@@ -32,8 +32,13 @@ test says nothing about the real database. The `mock_appstore_api` HTTP stub fix
 | `fixtures/` | Checked-in sample inputs — currently `dept_labels.sample.csv` for the assignment evaluator. Data-only, so it deliberately has no `AGENTS.md` of its own |
 
 A test belongs in `integration/` when its fixture closure includes `test_db_url` (every database
-fixture depends on it) or `minio_bucket`, or when it carries `@pytest.mark.integration`; every
-other test belongs in `unit/`. A module whose tests fall on both sides is split into
+fixture depends on it) or `minio_bucket`, or when it carries `@pytest.mark.integration` or
+`@pytest.mark.requires_db`; every other test belongs in `unit/`. `unit/conftest.py` enforces this
+for `unit/`: collecting a unit test that breaks the rule stops the run with pytest's usage error
+(exit code 4) and names the test and the fixture or marker, and CI's `unit-placement` job collects
+all of `tests/unit`. Renaming one of those fixtures or markers means updating `SERVICE_FIXTURES` /
+`SERVICE_MARKERS` there; `unit/test_unit_service_guard.py` fails while a listed fixture is missing
+from `conftest.py`. A module whose tests fall on both sides is split into
 `unit/test_<module>.py` and `integration/test_<module>_integration.py`, and each half's docstring
 names the other. Within a folder the modules stay flat: one `test_<module>.py` per source module.
 
