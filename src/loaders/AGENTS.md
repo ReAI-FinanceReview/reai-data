@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-11-22T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
 
 # src/loaders
 
@@ -34,7 +34,8 @@ None.
 
 ### Testing Requirements
 ```bash
-PYTHONPATH=. uv run pytest tests/test_batch_loader.py tests/test_bronze_loading.py -q
+PYTHONPATH=. uv run pytest tests/unit/test_batch_loader.py tests/integration/test_batch_loader_integration.py \
+  tests/integration/test_bronze_loading.py -q
 ```
 Database-backed tests need the Docker test database; start and connect it as described in
 `tests/AGENTS.md` (Testing Requirements).

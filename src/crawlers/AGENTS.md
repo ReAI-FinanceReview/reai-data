@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-11-29T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
 
 # src/crawlers
 
@@ -221,20 +221,24 @@ None.
 - Logs in this package are Korean and use emoji markers (🍎 / 🤖 / ✅ / ❌); match that style.
 
 ### Testing Requirements
-`tests/test_appstore_rss.py` covers `read_feed` and `AppStoreCrawler` over real HTTP against the
+`tests/unit/test_appstore_rss.py` and `tests/integration/test_appstore_rss_integration.py` cover
+`read_feed` and `AppStoreCrawler` over real HTTP against the
 local `appstore_rss_server` (empty pages read past, `on_page` stop, failed request, app-metadata
 entry, `max_reviews_per_app` stop, one empty app as a warning, gap pages, the empty-feed cutoff and
 failed requests counting toward it, the count resetting) with Parquet writes off
-(`crawl_config`). `tests/test_crawl_outcome.py` covers `playstore_failure` with Play review
+(`crawl_config`). `tests/unit/test_crawl_outcome.py` and
+`tests/integration/test_crawl_outcome_integration.py` cover `playstore_failure` with Play review
 dicts, `run_crawl` store selection and per-store failure, the pipeline CLI crawl step, and an
 Airflow-style retry after the cutoff on the same day against a real MinIO bucket, `BatchLoader`
 and `ReviewCleaningPipeline` (each review loaded once and cleansed once).
-`tests/test_crawl_reviews_cli.py` covers `scripts/crawl_reviews.py` exit codes.
-`tests/test_crawler_consistency.py` covers `save_daily_batch` only: the MinIO upload happens before
+`tests/unit/test_crawl_reviews_cli.py` and `tests/integration/test_crawl_reviews_cli_integration.py`
+cover `scripts/crawl_reviews.py` exit codes. `tests/unit/test_crawler_consistency.py` and
+`tests/integration/test_crawler_consistency_integration.py` cover `save_daily_batch` only: the
+MinIO upload happens before
 the `ingestion_batch` PENDING row, a failed upload opens no DB session, and a failed commit deletes
-the uploaded object. It drives `AppStoreCrawler` with stand-in records, so no test compares App
-Store and Play Store output. `tests/test_bronze_loading.py` covers the Parquet → DB handoff and
-each store's `app_version` mapping into Bronze. `tests/test_playstore_reviews.py` covers the Play
+the uploaded object. They drive `AppStoreCrawler` with stand-in records, so no test compares App
+Store and Play Store output. `tests/integration/test_bronze_loading.py` covers the Parquet → DB handoff and
+each store's `app_version` mapping into Bronze. `tests/unit/test_playstore_reviews.py` covers the Play
 client over real HTTP against the local `play_reviews_server` (first, next, last and empty page,
 HTTP errors, HTTP 429 / 5xx, dropped-connection and PlayGatewayError retries, the linear backoff, a
 review quoting the PlayGatewayError name read at once, a TLS failure raised at once, timeout,
@@ -245,17 +249,20 @@ class only against `raw_answer_server` (a bad status line, a bad or out-of-step 
 503 or 404 with a body, a redirect loop or to another scheme, a PlayGatewayError body), field
 extraction with
 and without reply and version, and the default TLS context left alone on import, checked in a
-fresh interpreter) and `PlayStoreCrawler.run` over it (every app empty or failing fails
+fresh interpreter), and `tests/integration/test_playstore_reviews_integration.py` covers
+`PlayStoreCrawler.run` over it (every app empty or failing fails
 the store, one failed app is a warning, a review whose positions moved makes its app an error, a
 page without reviews but with a token ends its app as an error, a later page failing keeps the
 earlier reviews into Bronze, paging up to `reviews_per_app`, reviews into Bronze through a real
 MinIO bucket with the catalog app name kept).
-`tests/test_app_version_backfill.py` covers the backfill: `fetch_appstore_versions`,
+`tests/unit/test_app_version_backfill.py` and `tests/integration/test_app_version_backfill_integration.py`
+cover the backfill: `fetch_appstore_versions`,
 `fetch_playstore_versions` and `backfill_app_versions` run over real HTTP against the local
 `appstore_rss_server` and `play_reviews_server` (conftest) and against committed rows
 (`backfill_db`); Play paging decisions are also covered on their own through `scan_play_page`.
-`tests/test_backfill_app_version_cli.py` covers the script.
-`tests/test_play_contract_check.py` covers the contract check against the local
+`tests/unit/test_backfill_app_version_cli.py` and
+`tests/integration/test_backfill_app_version_cli_integration.py` cover the script.
+`tests/unit/test_play_contract_check.py` covers the contract check against the local
 `play_reviews_server` through `play_contract_config` (a full page, each `min_filled_ratio` field at
 and just below its minimum with the exact ratio, a moved and a wrongly typed optional field, a
 reply without its time and the reverse, a full page with and without a next-page token, a time
@@ -265,7 +272,7 @@ skip on a page of new reviews, an empty page, a moved required field, HTTP 404, 
 the retries, the drift / inconclusive / ok precedence, the wait between apps only, and every
 setting value it rejects or accepts at the edge). Review times in these tests are relative to the
 current time, except the DST case's fixed instants around the 2026-11-01 New York change, which
-no age rule reads, so no test depends on the date. `tests/test_check_play_contract_cli.py` covers the
+no age rule reads, so no test depends on the date. `tests/unit/test_check_play_contract_cli.py` covers the
 script's exit codes 0/1/2/3 (2 also for a null block, a missing file and a YAML error, 1 for an
 unusable URL) and that its output and DEBUG logs carry no review text, user name or raw body, also
 for an unpaired reply, a body without the prefix, reviews inline in the entry and transport
@@ -275,11 +282,17 @@ fixture of the requests-mock plugin, which is in neither `pyproject.toml` nor `u
 means adding that dev dependency first.
 
 ```bash
-PYTHONPATH=. uv run pytest tests/test_crawler_consistency.py tests/test_bronze_loading.py \
-  tests/test_app_version_backfill.py tests/test_backfill_app_version_cli.py \
-  tests/test_appstore_rss.py tests/test_playstore_reviews.py tests/test_crawl_outcome.py \
-  tests/test_crawl_reviews_cli.py tests/test_play_contract_check.py \
-  tests/test_check_play_contract_cli.py -q
+PYTHONPATH=. uv run pytest tests/unit/test_crawler_consistency.py \
+  tests/integration/test_crawler_consistency_integration.py tests/integration/test_bronze_loading.py \
+  tests/unit/test_app_version_backfill.py tests/integration/test_app_version_backfill_integration.py \
+  tests/unit/test_backfill_app_version_cli.py \
+  tests/integration/test_backfill_app_version_cli_integration.py \
+  tests/unit/test_appstore_rss.py tests/integration/test_appstore_rss_integration.py \
+  tests/unit/test_playstore_reviews.py tests/integration/test_playstore_reviews_integration.py \
+  tests/unit/test_crawl_outcome.py tests/integration/test_crawl_outcome_integration.py \
+  tests/unit/test_crawl_reviews_cli.py tests/integration/test_crawl_reviews_cli_integration.py \
+  tests/unit/test_play_contract_check.py \
+  tests/unit/test_check_play_contract_cli.py -q
 ```
 Database-backed tests need the Docker test database, and the re-run and Play Bronze tests the test
 MinIO; start and connect them as described in `tests/AGENTS.md` (Testing Requirements).

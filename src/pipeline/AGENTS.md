@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-05T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
 
 # src/pipeline
 
@@ -64,12 +64,15 @@ None.
 ### Testing Requirements
 ```bash
 PYTHONPATH=. uv run pytest \
-  tests/test_pipeline_steps.py tests/test_cli_parsing.py tests/test_pipeline_cli_validation.py \
-  tests/test_pipeline_failures.py tests/test_post_aggregate_validation.py \
-  tests/test_pipeline_integration.py tests/test_crawl_outcome.py -q
+  tests/unit/test_pipeline_steps.py tests/unit/test_cli_parsing.py tests/integration/test_pipeline_cli_validation.py \
+  tests/unit/test_pipeline_failures.py tests/integration/test_post_aggregate_validation.py \
+  tests/integration/test_pipeline_integration.py tests/unit/test_crawl_outcome.py \
+  tests/integration/test_crawl_outcome_integration.py -q
 ```
-`run_crawl` is covered in `tests/test_crawl_outcome.py` (store selection, per-store failure, the
-`crawl` entry of `run_steps` and the CLI) and `tests/test_appstore_rss.py` (App Store outcomes).
+`run_crawl` is covered in `tests/unit/test_crawl_outcome.py` and
+`tests/integration/test_crawl_outcome_integration.py` (store selection, per-store failure, the
+`crawl` entry of `run_steps` and the CLI) and in `tests/unit/test_appstore_rss.py` and
+`tests/integration/test_appstore_rss_integration.py` (App Store outcomes).
 
 Database-backed tests need the Docker test database; start and connect it as described in
 `tests/AGENTS.md` (Testing Requirements).

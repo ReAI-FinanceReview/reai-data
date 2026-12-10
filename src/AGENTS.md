@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-05T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
 
 # src
 
@@ -14,7 +14,7 @@ aggregation) with `pipeline/` providing the step dispatcher, CLI, and post-aggre
 
 | File | Description |
 |------|-------------|
-| `bootstrap_db.py` | Local DB bootstrap: reset `public` schema, apply `sql/schema_v4.sql`, stamp `20260430_0001` and upgrade to head, then load seed SQL and verify seed counts (39/65/61) — the order `test_bootstrap_runs_migrations_before_seed_sql` in `tests/test_bootstrap_db.py` pins. Refuses non-local hosts, and, when `DATABASE_URL` comes from `.env`/the shell, a URL port that disagrees with `POSTGRES_PORT` (`validate_published_port`) |
+| `bootstrap_db.py` | Local DB bootstrap: reset `public` schema, apply `sql/schema_v4.sql`, stamp `20260430_0001` and upgrade to head, then load seed SQL and verify seed counts (39/65/61) — the order `test_bootstrap_runs_migrations_before_seed_sql` in `tests/unit/test_bootstrap_db.py` pins. Refuses non-local hosts, and, when `DATABASE_URL` comes from `.env`/the shell, a URL port that disagrees with `POSTGRES_PORT` (`validate_published_port`) |
 
 ## Subdirectories
 
@@ -47,11 +47,12 @@ aggregation) with `pipeline/` providing the step dispatcher, CLI, and post-aggre
   pipeline/bootstrap code. Follow the surrounding file.
 
 ### Testing Requirements
-Each subpackage has matching tests under `tests/` (e.g. `src/gold/aggregator.py` ↔
-`tests/test_gold_aggregator.py`). Most require a live PostgreSQL:
+Each subpackage has matching tests under `tests/unit/` and, for the ones that need a live
+PostgreSQL, `tests/integration/` (e.g. `src/gold/aggregator.py` ↔
+`tests/unit/test_gold_aggregator.py`):
 
 ```bash
-PYTHONPATH=. uv run pytest tests/test_gold_aggregator.py -q
+PYTHONPATH=. uv run pytest tests/unit/test_gold_aggregator.py -q
 ```
 Database-backed tests need the Docker test database; start and connect it as described in
 `tests/AGENTS.md` (Testing Requirements).

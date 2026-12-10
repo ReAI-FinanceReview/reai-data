@@ -53,20 +53,20 @@ environment variables, and `paths.yml` only references them via `${VARIABLE}` pl
   `src/processing/cleanse.py:239-244,263-267` reads Bronze and writes `silver/reviews/...`) inside
   the bucket named by `MINIO_BUCKET`.
 - `paths.yml` and `PathResolver` / `get_medallion_paths()` are not used by any code under `src/`,
-  `scripts/`, or `dags/` — only `tests/test_path_resolver.py` imports them. Adding a location to
+  `scripts/`, or `dags/` — only `tests/unit/test_path_resolver.py` imports them. Adding a location to
   `paths.yml` changes nothing at run time; change the code that builds the key instead. Do not
   hardcode absolute filesystem paths.
 - If you touch logging, edit `logging_config.yml`; `logging.yml` is a stale duplicate and changing
   it alone has no effect.
 
 ### Testing Requirements
-`tests/test_path_resolver.py` covers placeholder substitution and medallion path building;
-`tests/test_cleanse.py` mostly builds its own temporary dictionaries; one test loads the shipped
+`tests/unit/test_path_resolver.py` covers placeholder substitution and medallion path building;
+`tests/unit/test_cleanse.py` mostly builds its own temporary dictionaries; one test loads the shipped
 `profanity.json` and pins the #92 cases. Other dictionary edits need a manual cleansing run to
 verify.
 
 ```bash
-PYTHONPATH=. uv run pytest tests/test_path_resolver.py -q
+PYTHONPATH=. uv run pytest tests/unit/test_path_resolver.py -q
 ```
 
 ### Common Patterns

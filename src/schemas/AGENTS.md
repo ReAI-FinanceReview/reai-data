@@ -32,7 +32,7 @@ the crawlers build `AppReviewSchema` records before writing (`_build_parquet_rec
 
 ### Testing Requirements
 ```bash
-PYTHONPATH=. uv run pytest tests/test_parquet_schemas.py -q
+PYTHONPATH=. uv run pytest tests/unit/test_parquet_schemas.py -q
 ```
 
 ### Common Patterns

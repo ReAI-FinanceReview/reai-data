@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-11-26T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
 
 # docs
 
@@ -25,17 +25,18 @@ of the delivery contract.
 |-----------|---------|
 | `evidence/` | Release evidence artifacts for readiness claims (see `evidence/AGENTS.md`) |
 | `superpowers/` | Implementation plans and design specs from agent-driven work (see `superpowers/AGENTS.md`) |
+| `adr/` | Architecture decision records for this repository (none yet). Documents only, so no `AGENTS.md`; a new `.md` there needs `git add -f` (see the root `AGENTS.md`) |
 
 ## For AI Agents
 
 ### Working In This Directory
 - These docs are asserted by tests; edit their headings, phrases, and stated guarantees only
   alongside the corresponding code and test change:
-  - `airflow-continuous-load-readiness.md` — `tests/test_airflow_readiness_docs.py`
-  - `backend-datamart-serving-readiness.md` — `tests/test_backend_datamart_serving_readiness.py`
-  - `backend-datamart-contract.md` — `tests/test_backend_datamart_contract.py` (heading markers)
-  - `schema-management.md` — `tests/test_alembic_config.py` (exact sentences)
-  - `local-development.md` — `tests/test_local_dev_setup.py` and `tests/test_bootstrap_db.py`
+  - `airflow-continuous-load-readiness.md` — `tests/unit/test_airflow_readiness_docs.py`
+  - `backend-datamart-serving-readiness.md` — `tests/unit/test_backend_datamart_serving_readiness.py`
+  - `backend-datamart-contract.md` — `tests/unit/test_backend_datamart_contract.py` (heading markers)
+  - `schema-management.md` — `tests/unit/test_alembic_config.py` (exact sentences)
+  - `local-development.md` — `tests/unit/test_local_dev_setup.py` and `tests/unit/test_bootstrap_db.py`
     (phrases and their order)
 - When behavior changes, update the owning doc in the same change: schema → `schema-management.md`,
   DAG contract → `airflow-continuous-load-readiness.md`, mart columns →
@@ -48,12 +49,15 @@ of the delivery contract.
 
 ### Testing Requirements
 ```bash
-PYTHONPATH=. uv run pytest tests/test_airflow_readiness_docs.py tests/test_alembic_config.py \
-  tests/test_local_dev_setup.py -q
-PYTHONPATH=. uv run pytest tests/test_bootstrap_db.py tests/test_backend_datamart_contract.py \
-  tests/test_backend_datamart_serving_readiness.py -q
+PYTHONPATH=. uv run pytest tests/unit/test_airflow_readiness_docs.py tests/unit/test_alembic_config.py \
+  tests/unit/test_local_dev_setup.py -q
+PYTHONPATH=. uv run pytest tests/unit/test_bootstrap_db.py tests/unit/test_backend_datamart_contract.py \
+  tests/unit/test_backend_datamart_serving_readiness.py -q
+PYTHONPATH=. uv run pytest tests/integration/test_bootstrap_db_integration.py \
+  tests/integration/test_backend_datamart_contract_integration.py \
+  tests/integration/test_backend_datamart_serving_readiness_integration.py -q
 ```
-Database-backed tests need the Docker test database; start and connect it as described in
+The last command needs the Docker test database; start and connect it as described in
 `tests/AGENTS.md` (Testing Requirements).
 
 ### Common Patterns

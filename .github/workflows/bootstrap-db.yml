@@ -87,7 +87,7 @@ jobs:
         run: PYTHONPATH=. uv run alembic current --check-heads
 
       - name: Run focused bootstrap tests
-        run: PYTHONPATH=. uv run pytest tests/test_ci_workflows.py tests/test_bootstrap_db.py tests/test_local_dev_setup.py tests/test_alembic_config.py
+        run: PYTHONPATH=. uv run pytest tests/unit/test_ci_workflows.py tests/unit/test_bootstrap_db.py tests/integration/test_bootstrap_db_integration.py tests/unit/test_local_dev_setup.py tests/unit/test_alembic_config.py
 
   agents-docs:
     # The AGENTS.md guard needs no database, so it runs on its own: a failure here is
@@ -113,7 +113,7 @@ jobs:
         run: uv sync --frozen
 
       - name: Run AGENTS.md guard
-        run: PYTHONPATH=. uv run pytest tests/test_agents_docs.py
+        run: PYTHONPATH=. uv run pytest tests/unit/test_agents_docs.py
 
   dependencies:
     # Neither check needs a database or an installed environment, so they run on their own:

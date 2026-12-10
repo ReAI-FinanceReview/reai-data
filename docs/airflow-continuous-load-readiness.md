@@ -75,17 +75,21 @@ CLI 로그의 `Result` JSON에서 다음 필드를 확인한다.
 
 ```bash
 PYTHONPATH=. uv run pytest \
-  tests/test_post_aggregate_validation.py \
-  tests/test_pipeline_cli_validation.py \
-  tests/test_airflow_dag_validation_wiring.py \
-  tests/test_airflow_readiness_docs.py \
-  tests/test_crawl_outcome.py \
-  tests/test_crawl_reviews_cli.py
+  tests/integration/test_post_aggregate_validation.py \
+  tests/integration/test_pipeline_cli_validation.py \
+  tests/unit/test_airflow_dag_validation_wiring.py \
+  tests/unit/test_airflow_readiness_docs.py \
+  tests/unit/test_crawl_outcome.py \
+  tests/integration/test_crawl_outcome_integration.py \
+  tests/unit/test_crawl_reviews_cli.py \
+  tests/integration/test_crawl_reviews_cli_integration.py
 
 PYTHONPATH=. uv run pytest \
-  tests/test_backend_datamart_contract.py \
-  tests/test_backend_datamart_serving_readiness.py \
-  tests/test_pipeline_steps.py
+  tests/unit/test_backend_datamart_contract.py \
+  tests/integration/test_backend_datamart_contract_integration.py \
+  tests/unit/test_backend_datamart_serving_readiness.py \
+  tests/integration/test_backend_datamart_serving_readiness_integration.py \
+  tests/unit/test_pipeline_steps.py
 ```
 
 DB 테스트는 실제 PostgreSQL test DB가 필요하다. 기본 연결은 `TEST_DATABASE_URL` 또는

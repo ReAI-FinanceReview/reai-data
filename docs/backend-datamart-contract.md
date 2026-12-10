@@ -291,13 +291,15 @@ Future schema changes should follow `docs/schema-management.md`; direct edits to
 Focused contract and serving-readiness command expected for this handoff:
 
 ```bash
-PYTHONPATH=. uv run pytest tests/test_backend_datamart_contract.py -q
+PYTHONPATH=. uv run pytest tests/unit/test_backend_datamart_contract.py \
+  tests/integration/test_backend_datamart_contract_integration.py -q
 ```
 
 Related existing suite:
 
 ```bash
-PYTHONPATH=. uv run pytest tests/test_gold_aggregator.py tests/test_database_schema.py -q
+PYTHONPATH=. uv run pytest tests/unit/test_gold_aggregator.py tests/unit/test_database_schema.py \
+  tests/integration/test_database_schema_integration.py -q
 ```
 
 Docker PostgreSQL schema proof:
@@ -305,7 +307,7 @@ Docker PostgreSQL schema proof:
 ```bash
 docker compose -f docker-compose.test.yml up -d test-postgres
 TEST_DATABASE_URL="${TEST_DATABASE_URL:-postgresql://testuser:testpass@localhost:5433/testdb}" \
-PYTHONPATH=. uv run pytest tests/test_backend_datamart_contract.py -q
+PYTHONPATH=. uv run pytest tests/integration/test_backend_datamart_contract_integration.py -q
 ```
 
 The focused contract suite includes both schema/query contract checks and a

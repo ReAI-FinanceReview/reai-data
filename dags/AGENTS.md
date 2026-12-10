@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-11-27T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
 
 # dags
 
@@ -64,13 +64,13 @@ None.
   dependency in `pyproject.toml`; it resolves only in the Airflow environment.
 
 ### Testing Requirements
-`tests/test_airflow_dag_validation_wiring.py` and `tests/test_airflow_readiness_docs.py` parse this
+`tests/unit/test_airflow_dag_validation_wiring.py` and `tests/unit/test_airflow_readiness_docs.py` parse this
 file as text and assert the wiring/documentation contract — they do not import Airflow. The
 wiring test covers the two crawl tasks, `load_reviews`' trigger rule and the `crawl_watcher` leaf.
 Run:
 
 ```bash
-PYTHONPATH=. uv run pytest tests/test_airflow_dag_validation_wiring.py tests/test_airflow_readiness_docs.py -q
+PYTHONPATH=. uv run pytest tests/unit/test_airflow_dag_validation_wiring.py tests/unit/test_airflow_readiness_docs.py -q
 ```
 
 ### Common Patterns

@@ -15,7 +15,8 @@ Start the isolated test services, then run the readiness proof:
 docker compose -f docker-compose.test.yml up -d test-postgres test-minio test-minio-init
 PYTHONPATH=. MINIO_ENDPOINT=localhost:9002 MINIO_ACCESS_KEY=minio \
   MINIO_SECRET_KEY=minio123 MINIO_BUCKET=reai-data \
-  uv run pytest -q tests/test_backend_datamart_serving_readiness.py
+  uv run pytest -q tests/unit/test_backend_datamart_serving_readiness.py \
+    tests/integration/test_backend_datamart_serving_readiness_integration.py
 ```
 
 The automated test seeds upstream PostgreSQL pipeline tables, invokes the real

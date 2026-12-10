@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-05T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
 
 # alembic
 
@@ -40,7 +40,8 @@ PYTHONPATH=. uv run alembic heads                 # must print exactly one head
 PYTHONPATH=. uv run alembic upgrade head          # against a local PostgreSQL
 PYTHONPATH=. uv run python scripts/bootstrap_db.py
 PYTHONPATH=. uv run alembic current --check-heads
-PYTHONPATH=. uv run pytest tests/test_alembic_config.py tests/test_bootstrap_db.py tests/test_ci_workflows.py -q
+PYTHONPATH=. uv run pytest tests/unit/test_alembic_config.py tests/unit/test_bootstrap_db.py \
+  tests/integration/test_bootstrap_db_integration.py tests/unit/test_ci_workflows.py -q
 ```
 The full checklist lives in `docs/schema-management.md`.
 

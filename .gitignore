@@ -246,3 +246,12 @@ data/
 .vscode/
 # 라벨 워크시트 (실제 리뷰 원문 포함 — 커밋 금지)
 data/labels/
+
+# scripts/lib/ holds the init-dir service supervisor (service.mjs); the Python packaging rule
+# lib/ above would otherwise drop it from a clone and break ./scripts/start.sh.
+!/scripts/lib/
+
+# work/, mockup/ and KB/ (banker init-dir) are committed whole, Markdown included.
+!/work/**/*.md
+!/mockup/**/*.md
+!/KB/**/*.md

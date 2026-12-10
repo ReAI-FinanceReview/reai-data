@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-11-25T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
 
 # alembic/versions
 
@@ -41,7 +41,7 @@ None.
 PYTHONPATH=. uv run alembic heads                 # exactly one head
 PYTHONPATH=. uv run alembic upgrade head
 PYTHONPATH=. uv run alembic current --check-heads
-PYTHONPATH=. uv run pytest tests/test_alembic_config.py -q
+PYTHONPATH=. uv run pytest tests/unit/test_alembic_config.py -q
 ```
 
 ### Common Patterns

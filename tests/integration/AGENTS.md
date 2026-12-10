@@ -1,0 +1,56 @@
+<!-- Parent: ../AGENTS.md -->
+<!-- Generated: 2026-12-08T00:00:00Z | Updated: 2026-12-08T00:00:00Z -->
+
+# tests/integration
+
+## Purpose
+Tests that need the real test PostgreSQL database, and for a few also the test MinIO
+(`minio_bucket`). They use the database fixtures in `../conftest.py`, so every test here depends on
+`test_db_url`, except `test_pipeline_integration.py`, which is here for its
+`@pytest.mark.integration`. A module whose name ends in `_integration` is the database half of a
+module in `../unit/`; the docstrings of both halves name each other.
+
+## Key Files
+
+| File | Description |
+|------|-------------|
+| `test_backend_datamart_contract_integration.py` | The four Gold mart tables match the contract: columns, primary keys, indexes and foreign keys, the range-partitioned review list, the dashboard read shapes, and the rows the readiness step generates |
+| `test_backend_datamart_serving_readiness_integration.py` | The real pipeline CLI aggregate step fills the marts |
+| `test_post_aggregate_validation.py` | `PostAggregateValidator` checks, severities, and report shape |
+| `test_cleanse_integration.py` | `update_db_status` upserts into `reviews_preprocessed` without rewriting `review_id`, and dropping the duplicate Bronze rows a retried crawl leaves (test MinIO and test database) |
+| `test_gold_absa_analyzer_integration.py` | Colloquial-predicate and sentiment-quality cases, the SKIPPED path, and `process_batch` recording skipped reviews, against the test database |
+| `test_gold_embedding_generator_integration.py` | `process_batch` takes only CLEANED reviews and skips embedded ones |
+| `test_gold_orchestrator_integration.py` | The SKIPPED cases and when `run_gold` fails, against the real database and analyzers |
+| `test_gold_dept_assigner_integration.py` | `save_assignment`, `assign_batch`, retrying failed rows, two assigners on one review, the review join on the real schema, and the run token total |
+| `test_batch_loader_integration.py` | Pending/failed batch consumption into `review_master_index` |
+| `test_bronze_loading.py` | Bronze Parquet → DB load integration |
+| `test_app_version_backfill_integration.py` | The `app_version` backfill against committed rows (`backfill_db`): target loading and ordering, dry-run / apply / re-run, `updated_at`, confirmed vs unverified misses, per-app commits, an app whose UPDATE fails on a held row lock being rolled back alone, no open transaction while waiting, the empty-feed cutoff, Play versions with the confirmed end, a failed Play request as an `error` row |
+| `test_backfill_app_version_cli_integration.py` | `scripts/backfill_app_version.py` `main()`: exit codes 0/1/3 (1 also for a failed Play request) and the `--platform` mapping, against the test database and the local RSS and Play servers |
+| `test_appstore_rss_integration.py` | `AppStoreCrawler` over the local RSS server: the `max_reviews_per_app` stop, a failed request, one empty app as a warning, gap pages, the empty-feed cutoff, what counts toward it and what resets it |
+| `test_playstore_reviews_integration.py` | `PlayStoreCrawler.run` over the local Play server (every app empty or failing, one failed app as a warning, moved review positions as an error, an empty page with a token as an error, a later failed page keeping earlier reviews, token paging, Bronze through a real MinIO bucket) |
+| `test_crawl_outcome_integration.py` | `run_crawl` store selection and per-store failure, the CLI crawl step, and a same-day retry after the cutoff through a real MinIO bucket, `BatchLoader` and the cleanse (each review loaded once and cleansed once) |
+| `test_crawl_reviews_cli_integration.py` | `scripts/crawl_reviews.py` `main()`: exit codes 0/1 and the `--store` default |
+| `test_crawler_consistency_integration.py` | `save_daily_batch` upload → PENDING registration order (App Store crawler only; no cross-store parity check) |
+| `test_database_schema_integration.py` | Schema objects created by `schema_v4.sql` |
+| `test_pipeline_cli_validation.py` | `--target-date` validation |
+| `test_pipeline_integration.py` | Preprocess smoke run; skipped unless `DATABASE_URL` is set, and then it runs on that database, not the test one |
+| `test_bootstrap_db_integration.py` | Bootstrap against the test database: the seed files are safe to re-run, the seeded open links match the crawl id files, an explicit database URL wins over the environment for Alembic, migrations leave earlier loggers enabled |
+
+## For AI Agents
+
+### Working In This Directory
+- Every database fixture runs on the test database `test_db_url` reaches and the schema fixture
+  drops `public` there first; see `../AGENTS.md` before pointing `TEST_DATABASE_URL` anywhere.
+- A module here must not share a file name with one in `../unit/`; the `_integration` suffix keeps
+  the halves apart.
+- The repo root is `Path(__file__).resolve().parents[2]`.
+
+### Testing Requirements
+```bash
+docker compose -f docker-compose.test.yml up -d test-postgres test-minio
+./tests/run.sh integration
+```
+That runs `uv run python -m pytest -q tests/integration`; see `../AGENTS.md` (Testing
+Requirements).
+
+<!-- MANUAL: hand-maintained; keep this marker as the last line and add notes to their section (root AGENTS.md) -->

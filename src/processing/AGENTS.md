@@ -50,14 +50,15 @@ None.
   and returns failure. Do not route new work through it.
 
 ### Testing Requirements
-`tests/test_cleanse.py` builds temporary
-synonym/profanity JSON files per test, except one test that loads the shipped `profanity.json` to
-pin the #92 cases. Its duplicate-drop test writes Bronze objects to the test
-MinIO (`minio_bucket`) and commits `review_master_index` rows; `tests/test_crawl_outcome.py` runs the
+`tests/unit/test_cleanse.py` and `tests/integration/test_cleanse_integration.py` build temporary
+synonym/profanity JSON files per test, except one unit test that loads the shipped `profanity.json`
+to pin the #92 cases. The duplicate-drop test in the integration half writes Bronze objects to the
+test MinIO (`minio_bucket`) and commits `review_master_index` rows;
+`tests/integration/test_crawl_outcome_integration.py` runs the
 same path end to end, cleansing the Bronze partition a retried crawl wrote.
 
 ```bash
-PYTHONPATH=. uv run pytest tests/test_cleanse.py -q
+PYTHONPATH=. uv run pytest tests/unit/test_cleanse.py tests/integration/test_cleanse_integration.py -q
 ```
 Database-backed tests need the Docker test database, and the duplicate-drop test the test MinIO;
 start and connect them as described in `tests/AGENTS.md` (Testing Requirements).

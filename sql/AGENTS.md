@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-11-25T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
 
 # sql
 
@@ -45,12 +45,14 @@ None.
   added without `-f`. Do not delete these files as part of an unrelated change.
 
 ### Testing Requirements
-`tests/test_database_schema.py` asserts the objects `schema_v4.sql` creates, and
-`tests/conftest.py` applies this file to build the test database. `tests/test_bootstrap_db.py`
+`tests/integration/test_database_schema_integration.py` asserts the objects `schema_v4.sql` creates
+(`tests/unit/test_database_schema.py` only checks that the file is there), and
+`tests/conftest.py` applies this file to build the test database. `tests/unit/test_bootstrap_db.py`
 covers the seed-order and verification-count contract.
 
 ```bash
-PYTHONPATH=. uv run pytest tests/test_database_schema.py tests/test_bootstrap_db.py -q
+PYTHONPATH=. uv run pytest tests/unit/test_database_schema.py tests/integration/test_database_schema_integration.py \
+  tests/unit/test_bootstrap_db.py tests/integration/test_bootstrap_db_integration.py -q
 ```
 Database-backed tests need the Docker test database; start and connect it as described in
 `tests/AGENTS.md` (Testing Requirements).

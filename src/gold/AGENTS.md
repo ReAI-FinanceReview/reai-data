@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-05T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
 
 # src/gold
 
@@ -99,10 +99,13 @@ None.
 ### Testing Requirements
 ```bash
 PYTHONPATH=. uv run pytest \
-  tests/test_gold_orchestrator.py tests/test_gold_absa_analyzer.py \
-  tests/test_gold_action_analyzer.py tests/test_gold_embedding_generator.py \
-  tests/test_gold_aggregator.py tests/test_gold_dept_assigner.py \
-  tests/test_backend_datamart_contract.py -q
+  tests/unit/test_gold_orchestrator.py tests/integration/test_gold_orchestrator_integration.py \
+  tests/unit/test_gold_absa_analyzer.py tests/integration/test_gold_absa_analyzer_integration.py \
+  tests/unit/test_gold_action_analyzer.py tests/unit/test_gold_embedding_generator.py \
+  tests/integration/test_gold_embedding_generator_integration.py tests/unit/test_gold_aggregator.py \
+  tests/unit/test_gold_dept_assigner.py tests/integration/test_gold_dept_assigner_integration.py \
+  tests/unit/test_backend_datamart_contract.py \
+  tests/integration/test_backend_datamart_contract_integration.py -q
 ```
 Database-backed tests need the Docker test database; start and connect it as described in
 `tests/AGENTS.md` (Testing Requirements).
