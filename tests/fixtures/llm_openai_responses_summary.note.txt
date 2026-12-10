@@ -1,0 +1,21 @@
+Source note for llm_openai_responses_summary.json (S0; JSON cannot hold comments, so the note lives here)
+
+STATUS: DOCUMENTED SHAPE - REPLACE WITH LIVE CAPTURE (S0-4) BEFORE THE PR
+
+What it is
+- One OpenAI Responses API "response" object, the body the openai_api_server fixture in
+  tests/conftest.py replays for POST /v1/responses.
+- Written by hand from the documented shape of the response object as the installed SDK types it
+  (openai 2.29.0: openai/types/responses/response.py Response, response_output_message.py,
+  response_output_text.py, response_usage.py). It passes Response.model_validate (strict).
+- Its text summarizes the synthetic sentence in scripts/llm_smoke.py. It holds no review text and
+  no key.
+
+How it is replaced
+- The user runs /home/opc/projects/reai/work/redesign-eval/commands/s0-smoke.sh (paid, < $0.01).
+  It runs scripts/llm_smoke.py --role summary --save-fixture with this JSON's path, which
+  overwrites it with the raw body of one live gpt-6-luna response (no headers, checked to hold
+  no API key).
+- Then change STATUS above to "LIVE CAPTURE <date>, model_returned <value>" and rerun
+  tests/integration/test_gold_action_analyzer_integration.py, which reads its expected summary,
+  usage and model from the JSON rather than from constants.

@@ -6,7 +6,8 @@ including:
 - Temporary storage fixtures (Parquet directories)
 - Mock data generators (sample reviews, apps)
 - Mock API fixture (App Store)
-- Real local HTTP servers for the App Store RSS and the Play reviews batchexecute endpoint
+- Real local HTTP servers for the App Store RSS, the Play reviews batchexecute endpoint and the
+  OpenAI Responses API
 - Database state helpers (pre-populated tables)
 
 Architecture:
@@ -1326,3 +1327,81 @@ def minio_bucket(monkeypatch):
     for obj in s3.list_objects_v2(Bucket=bucket).get('Contents', []):
         s3.delete_object(Bucket=bucket, Key=obj['Key'])
     s3.delete_bucket(Bucket=bucket)
+
+
+# ========================================
+# OPENAI RESPONSES API (S0)
+# ========================================
+
+OPENAI_RESPONSES_FIXTURE = Path(__file__).resolve().parent / 'fixtures' / 'llm_openai_responses_summary.json'
+
+
+class OpenAIResponsesServer:
+    """A real HTTP server on 127.0.0.1 that answers the OpenAI Responses API (``POST /v1/responses``).
+
+    Every request body is recorded, parsed, in ``requests``. Answers queued with ``push`` go out
+    first, in order; after them each request gets ``default``, the body in
+    ``tests/fixtures/llm_openai_responses_summary.json`` (a documented-shape response until the
+    user-run live capture replaces it; see the ``.note.txt`` beside it). A test points the openai
+    client here itself, with ``OPENAI_BASE_URL=base_url`` and a dummy ``OPENAI_API_KEY`` set
+    through monkeypatch. Used only from ``tests/integration``.
+    """
+
+    PATH = '/v1/responses'
+
+    def __init__(self):
+        self.requests: List[Dict[str, Any]] = []
+        self.answers: List[tuple] = []
+        self.default: Dict[str, Any] = json.loads(OPENAI_RESPONSES_FIXTURE.read_text(encoding='utf-8'))
+        self._lock = threading.Lock()
+        api = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers.get('Content-Length', 0)))
+                if self.path != api.PATH:
+                    self.send_error(404)
+                    return
+                with api._lock:
+                    api.requests.append(json.loads(body))
+                    status, answer = api.answers.pop(0) if api.answers else (200, api.default)
+                payload = json.dumps(answer).encode('utf-8')
+                self.send_response(status)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *args):
+                pass
+
+        self._httpd = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        self._thread = threading.Thread(
+            target=self._httpd.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True
+        )
+        self._thread.start()
+        self.base_url = f'http://127.0.0.1:{self._httpd.server_address[1]}/v1'
+
+    def push(self, status: int, body: Dict[str, Any]) -> None:
+        """Answer the next unanswered request with ``status`` and the JSON ``body``."""
+        self.answers.append((status, body))
+
+    @staticmethod
+    def error_body(message: str, error_type: str = 'invalid_request_error') -> Dict[str, Any]:
+        """The API's error envelope."""
+        return {'error': {'message': message, 'type': error_type, 'param': None, 'code': None}}
+
+    def close(self) -> None:
+        self._httpd.shutdown()
+        self._httpd.server_close()
+        self._thread.join()
+
+
+@pytest.fixture
+def openai_api_server(monkeypatch):
+    """OpenAIResponsesServer for the test; requests to it bypass any configured HTTP proxy."""
+    no_proxy = os.environ.get('NO_PROXY', '')
+    monkeypatch.setenv('NO_PROXY', ','.join(filter(None, [no_proxy, '127.0.0.1'])))
+    server = OpenAIResponsesServer()
+    yield server
+    server.close()

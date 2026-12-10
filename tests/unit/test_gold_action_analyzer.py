@@ -5,12 +5,16 @@ Coverage:
 - _apply_lfs(): 각 LF 독립 동작, 다중 LF, zero votes
 - _build_record(): 정상 경로, 데이터 없음 failure
 - process(): 이미 분석됨 skip, 정상 적재, LLM 실패 시에도 저장
-- _generate_summary(): LLM 성공, 실패(max retry), client=None
+- _generate_summary(): LLM 성공, 실패(max retry), client=None, 출력 텍스트 없음
+
+The summary request and its log against a local Responses API server and the test database are in
+``tests/integration/test_gold_action_analyzer_integration.py``.
 """
 
 import json
 import pytest
 from datetime import datetime, timezone
+from pathlib import Path
 from unittest.mock import MagicMock, patch, PropertyMock
 from uuid6 import uuid7
 
@@ -24,7 +28,11 @@ from src.gold.action_analyzer import (
     ACTION_NOT_REQUIRED,
     ABSTAIN,
 )
+from src.gold.llm_roles import load_role
+from src.models.enums import AnalysisStatusType
 from src.models.review_action_analysis import ReviewActionAnalysis
+
+CONFIG_PATH = str(Path(__file__).resolve().parents[2] / "config" / "crawler_config.yml")
 
 
 # ─────────────────────────────────────────────
@@ -36,7 +44,18 @@ def _make_analyzer(llm_client=None) -> GoldActionAnalyzer:
     a.logger = MagicMock()
     a.db_connector = MagicMock()
     a._llm = llm_client
+    a._config_path = CONFIG_PATH
+    a._role = load_role("summary", CONFIG_PATH)
     return a
+
+
+class _FakeResponse:
+    """Responses API 응답 대역: 요약 경로가 읽는 output_text, model, usage 만 둔다."""
+
+    def __init__(self, output_text, model="gpt-6-luna"):
+        self.output_text = output_text
+        self.model = model
+        self.usage = None
 
 
 def _make_session(already_analyzed: bool = False):
@@ -153,9 +172,7 @@ class TestGenerateSummary:
 
     def test_llm_success(self):
         mock_llm = MagicMock()
-        mock_resp = MagicMock()
-        mock_resp.choices[0].message.content = "한 줄 요약입니다."
-        mock_llm.chat.completions.create.return_value = mock_resp
+        mock_llm.responses.create.return_value = _FakeResponse("한 줄 요약입니다.")
 
         analyzer = _make_analyzer(llm_client=mock_llm)
         session = MagicMock()
@@ -167,7 +184,7 @@ class TestGenerateSummary:
 
     def test_llm_failure_returns_none(self):
         mock_llm = MagicMock()
-        mock_llm.chat.completions.create.side_effect = Exception("API 오류")
+        mock_llm.responses.create.side_effect = Exception("API 오류")
 
         analyzer = _make_analyzer(llm_client=mock_llm)
         session = MagicMock()
@@ -185,11 +202,9 @@ class TestGenerateSummary:
             pytest.skip("openai not installed")
 
         mock_llm = MagicMock()
-        mock_resp = MagicMock()
-        mock_resp.choices[0].message.content = "재시도 성공 요약입니다."
-        mock_llm.chat.completions.create.side_effect = [
+        mock_llm.responses.create.side_effect = [
             OAIRateLimitError("rate limit", response=MagicMock(), body={}),
-            mock_resp,
+            _FakeResponse("재시도 성공 요약입니다."),
         ]
 
         analyzer = _make_analyzer(llm_client=mock_llm)
@@ -201,14 +216,12 @@ class TestGenerateSummary:
             result = analyzer._generate_summary(session, uuid7(), "리뷰 텍스트")
 
         assert result == "재시도 성공 요약입니다."
-        assert mock_llm.chat.completions.create.call_count == 2
+        assert mock_llm.responses.create.call_count == 2
 
-    def test_llm_empty_choices_returns_none(self):
-        """API가 choices=[] 를 반환하면 None 반환하고 에러 로그 기록."""
+    def test_llm_empty_output_returns_none(self):
+        """출력 텍스트가 없는 응답이면 None 반환, 로그는 FAILED(empty_output), 재시도하지 않음."""
         mock_llm = MagicMock()
-        mock_resp = MagicMock()
-        mock_resp.choices = []
-        mock_llm.chat.completions.create.return_value = mock_resp
+        mock_llm.responses.create.return_value = _FakeResponse("   ")
 
         analyzer = _make_analyzer(llm_client=mock_llm)
         session = MagicMock()
@@ -219,7 +232,23 @@ class TestGenerateSummary:
         result = analyzer._generate_summary(session, review_id, "리뷰 텍스트")
 
         assert result is None
-        analyzer.logger.error.assert_any_call(f"[{review_id}] LLM 응답에 choices 없음")
+        assert mock_llm.responses.create.call_count == 1
+        log = session.add.call_args[0][0]
+        assert log.status == AnalysisStatusType.FAILED
+        assert log.error_message == "empty_output"
+        analyzer.logger.error.assert_any_call(f"[{review_id}] LLM 응답에 출력 텍스트 없음")
+
+    def test_request_sends_no_sampling_field(self):
+        mock_llm = MagicMock()
+        mock_llm.responses.create.return_value = _FakeResponse("요약.")
+
+        analyzer = _make_analyzer(llm_client=mock_llm)
+        analyzer._generate_summary(MagicMock(), uuid7(), "리뷰 텍스트")
+
+        kwargs = mock_llm.responses.create.call_args.kwargs
+        assert kwargs["reasoning"] == {"effort": analyzer._role.reasoning_effort}
+        assert kwargs["max_output_tokens"] == analyzer._role.max_output_tokens
+        assert not {"temperature", "top_p", "top_k"} & set(kwargs)
 
 
 # ─────────────────────────────────────────────
