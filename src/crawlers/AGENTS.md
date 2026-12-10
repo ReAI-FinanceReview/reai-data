@@ -97,8 +97,10 @@ None.
   - Crawl catch-up (issue #130): an app with stored reviews is read back to its newest stored
     `review_master_index` time, so a day the crawl failed, was cut off or skipped is filled by the
     next crawl, up to `appstore.pages_to_crawl` pages (500 reviews). The newest stored time cannot
-    remember a hole, so a read with one (an empty or partial page before the last page read, or a
-    failed request) passes on only the pages below its last hole, which join the stored reviews;
+    remember a hole, so a read with one (an empty or partial page before the last page with reviews,
+    empty pages after a full last page with reviews, or a failed request; empty pages after a partial
+    page are the feed's end, as in `appstore_feed_complete`) passes on only the pages below its last
+    hole, which join the stored reviews;
     the reviews above it are counted as `deferred` and read again by the next crawl
     (`AppStoreCrawler._joined_from`). Not filled: reviews more than 500 back (the app's `detail`
     flags a read whose pages are all newer than the stored review, and the crawler logs it), and a

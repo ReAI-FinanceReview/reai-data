@@ -153,16 +153,23 @@ class AppStoreCrawler(BaseCrawler):
     def _joined_from(self, read: FeedRead) -> int:
         """Index in ``read.entries`` where the part of the read that joins the stored reviews starts.
 
-        The read goes from the newest review down to the stored ones. A hole, an empty or partial page
-        before the last page read, or a failed request at the end, means reviews between it and the
-        stored ones may be missing. Only the pages below the last hole join the stored reviews; with
-        a failed request nothing does. Passing more would raise the app's newest stored time above
-        the hole, and the next crawl, which reads back only to that time, would never fill it.
+        The read goes from the newest review down to the stored ones. A hole means reviews between it
+        and the stored ones may be missing: an empty or partial page before the last page with reviews,
+        empty pages after a full last page with reviews (the feed may go on below them), or a failed
+        request. Empty pages after a partial page are the feed's own end, as in appstore_feed_complete,
+        so they are no hole. Only the pages below the last hole join the stored reviews; when the hole
+        is at the bottom of the read nothing does. Passing more would raise the app's newest stored
+        time above the hole, and the next crawl, which reads back only to that time, would never fill it.
         """
-        if read.error:
+        counts = read.page_counts
+        with_reviews = [index for index, count in enumerate(counts) if count]
+        if read.error or (
+            with_reviews and with_reviews[-1] < len(counts) - 1 and counts[with_reviews[-1]] == self.rss_page_size
+        ):
             return len(read.entries)
-        holes = [index for index, count in enumerate(read.page_counts[:-1]) if count < self.rss_page_size]
-        return sum(read.page_counts[:holes[-1] + 1]) if holes else 0
+        last = with_reviews[-1] if with_reviews else 0
+        holes = [index for index in range(last) if counts[index] < self.rss_page_size]
+        return sum(counts[:holes[-1] + 1]) if holes else 0
 
     def _newest_stored_review_times(self, app_ids: Sequence[str]) -> Dict[str, datetime]:
         """앱 ID마다 review_master_index에 저장된 가장 최근 App Store 리뷰 시각(review_created_at).

@@ -576,3 +576,26 @@ def test_an_entry_without_a_readable_time_does_not_stop_or_break_the_read(
 
     assert (app.outcome, app.fetched) == (OUTCOME_OK, PAGE_SIZE)
     assert appstore_rss_server.requested_pages('995') == [1, 2]
+
+
+@pytest.mark.requires_db
+@pytest.mark.parametrize('pages, fetched, deferred', [
+    # the feed ends on a partial page before the stored review shows: nothing more to read, no hole
+    ([PAGE_SIZE, PAGE_SIZE, 20], 2 * PAGE_SIZE + 20, 0),
+    ([7], 7, 0),
+    # empty pages after a full page: the feed may go on below them, so everything waits
+    ([PAGE_SIZE, PAGE_SIZE], 0, 2 * PAGE_SIZE),
+], ids=['ends_on_a_partial_page', 'one_partial_page', 'empty_after_a_full_page'])
+def test_where_a_read_without_the_stored_review_ends_decides_what_waits(
+    crawl_config, appstore_rss_server, rss_review_entry, stored_reviews, pages, fetched, deferred
+):
+    """PR #170 merge gate: a feed that ends before the stored review shows is not a hole; empty
+    pages after a full page are one."""
+    stored_reviews('996')
+    appstore_rss_server.set_pages('996', *[_entries_at(rss_review_entry, f'p{n}', NEWEST, count)
+                                           for n, count in enumerate(pages, start=1)])
+    crawl_config.set_app_ids('appstore', '996')
+
+    [app] = AppStoreCrawler(crawl_config.path).run().apps
+
+    assert (app.fetched, app.deferred) == (fetched, deferred)
