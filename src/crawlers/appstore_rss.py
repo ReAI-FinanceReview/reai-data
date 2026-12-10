@@ -11,9 +11,9 @@
   ``FeedRead.feed_empty``(모든 쪽이 빔)와 ``appstore_feed_complete``(피드를 끝까지 봤는가)로 판정한다.
 - 요청이 실패하면(HTTP 상태, 네트워크, JSON, 피드 모양이 아닌 JSON) 그 쪽에서 읽기를 멈추고 ``error``에
   쪽 번호와 예외를 남긴다. 앞 쪽에서 읽은 리뷰는 그대로 둔다.
-- 리뷰가 있어야 할 쪽이 비어 오면 ``EmptyPageRetry``대로 간격을 늘려 가며 다시 묻는다(Issue #130).
-  RSS의 빈 응답은 요청마다 무작위로 나서 다시 물으면 리뷰가 오기도 한다. 요청 수, 빈 응답 수,
-  재시도로 회복한 쪽 수는 ``FeedRead``에 남는다.
+- 리뷰가 있어야 할 쪽(``reviews_due``)이 비어 오면 ``EmptyPageRetry``대로 간격을 늘려 가며 다시 묻는다
+  (Issue #130). RSS의 빈 응답은 요청마다 무작위로 나서 다시 물으면 리뷰가 오기도 한다. 요청 수,
+  리뷰가 있어야 할 쪽의 빈 응답 수, 재시도로 회복한 쪽 수, 재시도 대기 시간은 ``FeedRead``에 남는다.
 """
 
 import time
@@ -77,24 +77,26 @@ def appstore_feed_complete(page_counts: Sequence[int], page_size: int) -> bool:
     return True
 
 
+def reviews_due(page_counts: Sequence[int], page_size: int) -> bool:
+    """Whether the page after ``page_counts`` should carry reviews: it is page 1, or the page before
+    it was full. An empty page after a partial (or empty) page is how the feed itself ends."""
+    return not page_counts or page_counts[-1] == page_size
+
+
 @dataclass(frozen=True)
 class EmptyPageRetry:
     """How read_feed asks again for a page that came back without a review entry (Issue #130).
 
-    A page is asked again only where the feed should have had reviews: page 1, or a page after a
-    full one (``page_size`` entries). An empty page after a partial page is how the feed itself
-    ends, so it is not asked again. The n-th retry of a page waits ``n * backoff_seconds`` first, so
-    one page costs at most ``retries + 1`` requests and ``backoff_seconds * retries * (retries + 1) / 2``
-    seconds of waiting.
+    Only a page where reviews were due (``reviews_due``) is asked again. The n-th retry of a page
+    waits ``n * backoff_seconds`` first, so one page costs at most ``retries + 1`` requests and
+    ``backoff_seconds * retries * (retries + 1) / 2`` seconds of waiting. A retry whose wait would
+    take the read's waiting past ``max_wait_seconds`` is not made; the crawl hands each app what is
+    left of its run-wide budget there.
     """
 
     retries: int
     backoff_seconds: float
-    page_size: int
-
-    def applies(self, page_counts: Sequence[int]) -> bool:
-        """Whether the page after ``page_counts`` should have carried reviews."""
-        return not page_counts or page_counts[-1] == self.page_size
+    max_wait_seconds: float
 
 
 @dataclass
@@ -104,8 +106,10 @@ class FeedRead:
     ``page_counts`` holds the number of review entries on each page read and ``entries`` the
     entries themselves. ``error`` names the page whose request failed and ended the read;
     ``stopped`` says ``on_page`` ended it. ``requests`` counts every request made, retries
-    included; ``empty_responses`` the answers without a review entry, retried ones included; and
-    ``recovered_pages`` the pages that came back empty and then had reviews on a retry.
+    included; ``empty_responses`` the answers without a review entry on a page where reviews were
+    due (``reviews_due``), retried ones included, so the empty pages that end a small app's feed are
+    not in it; ``recovered_pages`` the pages that came back empty and then had reviews on a retry;
+    and ``retry_wait_seconds`` the time spent waiting before retries.
     """
 
     page_counts: List[int] = field(default_factory=list)
@@ -116,6 +120,7 @@ class FeedRead:
     requests: int = 0
     empty_responses: int = 0
     recovered_pages: int = 0
+    retry_wait_seconds: float = 0.0
 
     @property
     def fetched(self) -> int:
@@ -137,6 +142,7 @@ def read_feed(
     url_template: str,
     country: str,
     pages: int,
+    page_size: int,
     timeout: float,
     delay: float,
     on_page: Optional[Callable[[FeedRead, List[Dict[str, Any]]], bool]] = None,
@@ -144,8 +150,9 @@ def read_feed(
 ) -> FeedRead:
     """Read RSS pages 1..``pages`` of ``app_id``, waiting ``delay`` seconds between pages.
 
-    An empty page does not end the read. With ``retry`` an empty page where the feed should have
-    had reviews is asked again first (see EmptyPageRetry); without it every page is asked once.
+    ``page_size`` is the number of reviews on a full page (``appstore.rss_page_size``). An empty
+    page does not end the read. With ``retry`` an empty page where reviews were due is asked again
+    first (see EmptyPageRetry); without it every page is asked once.
     ``on_page(read, page_entries)`` runs after every page, empty ones included; returning True
     ends the read there. A failed request (HTTP status, network, JSON decode, JSON that is not a
     feed) ends it with ``error`` set to the page and the exception, keeping the pages read before.
@@ -170,11 +177,17 @@ def read_feed(
                 if attempt:
                     read.recovered_pages += 1
                 break
+            if not reviews_due(read.page_counts, page_size):
+                break
             read.empty_responses += 1
-            if retry is None or attempt >= retry.retries or not retry.applies(read.page_counts):
+            if retry is None or attempt >= retry.retries:
+                break
+            wait = (attempt + 1) * retry.backoff_seconds
+            if read.retry_wait_seconds + wait > retry.max_wait_seconds:
                 break
             attempt += 1
-            time.sleep(attempt * retry.backoff_seconds)
+            time.sleep(wait)
+            read.retry_wait_seconds += wait
         if read.app_name is None:
             read.app_name = appstore_app_name(payload)
         read.page_counts.append(len(entries))

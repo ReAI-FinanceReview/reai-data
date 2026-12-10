@@ -4,6 +4,7 @@ Crawl 단계: API → Parquet 쓰기 + ingestion_batch PENDING 등록
 Load 단계(BatchLoader)에서 Parquet → ReviewMasterIndex 적재
 """
 
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import List, Dict, Any, Sequence, Tuple, Optional
 from uuid import UUID
@@ -47,11 +48,12 @@ class AppStoreCrawler(BaseCrawler):
         self.reviews_rss_url = self.config['appstore']['reviews_rss_url']
         self.rss_page_size = self.config['appstore']['rss_page_size']
         self.max_consecutive_empty_feeds = self.config['appstore']['max_consecutive_empty_feeds']
-        # 빈 쪽 재시도(Issue #130): 평소 크롤 전용이며 기본값이 없다
+        # 빈 쪽 재시도(Issue #130): 평소 크롤 전용이며 기본값이 없다. 대기 상한은 실행 전체의 예산이고,
+        # run()이 앱마다 남은 예산을 넘긴다
         self.empty_page_retry = EmptyPageRetry(
             retries=self.config['appstore']['empty_page_retries'],
             backoff_seconds=self.config['appstore']['empty_page_retry_backoff_seconds'],
-            page_size=self.rss_page_size,
+            max_wait_seconds=self.config['appstore']['empty_page_retry_budget_seconds'],
         )
 
         # 앱 ID 파일 경로
@@ -94,37 +96,73 @@ class AppStoreCrawler(BaseCrawler):
             reviewed_at = datetime.now(timezone.utc)
         return reviewed_at
 
+    @staticmethod
+    def _review_time(review_data: Dict[str, Any]) -> Optional[datetime]:
+        """The entry's ``updated`` label as an aware datetime, or None when it is missing, malformed
+        or has no UTC offset. Unlike _parse_reviewed_at it never falls back to now and never raises,
+        because the read's stop rule calls it inside read_feed."""
+        updated = review_data.get('updated')
+        label = updated.get('label') if isinstance(updated, dict) else None
+        if not isinstance(label, str):
+            return None
+        try:
+            parsed = datetime.fromisoformat(label.replace('Z', '+00:00'))
+        except ValueError:
+            return None
+        return parsed if parsed.tzinfo is not None else None
+
+    def _newer_than(self, review_data: Dict[str, Any], newest_stored: datetime) -> bool:
+        """Whether the entry is newer than the newest stored review; an entry whose time cannot be
+        read counts as newer (collect_app_records still drops it when it is stored)."""
+        at = self._review_time(review_data)
+        return at is None or at > newest_stored
+
     def read_reviews(
         self,
         app_id: str,
         country: Optional[str] = None,
         pages: Optional[int] = None,
         newest_stored: Optional[datetime] = None,
+        retry: Optional[EmptyPageRetry] = None,
     ) -> FeedRead:
         """앱 하나의 RSS를 appstore_rss.read_feed로 읽는다. 빈 쪽에서 멈추지 않고, 리뷰가 있어야 할
-        쪽이 비어 오면 ``empty_page_retry``대로 다시 묻는다.
+        쪽이 비어 오면 ``retry``(없으면 ``empty_page_retry``)대로 다시 묻는다.
 
         ``newest_stored``는 DB에 저장된 그 앱의 가장 최근 리뷰 시각이다. 없으면(처음 수집하는 앱)
         리뷰가 max_reviews_per_app건 모이면 멈춘다. 있으면 그 시각이거나 그보다 오래된 리뷰가 나온 쪽에서
-        멈춘다. 그래서 직전 크롤 뒤에 달린 리뷰는 건수와 상관없이 ``pages``쪽까지 읽고, 크롤이 실패했거나
-        건너뛴 날의 리뷰도 다음 크롤이 메운다(Issue #130).
+        멈춘다. 그래서 직전 크롤 뒤에 달린 리뷰는 ``pages``쪽까지 읽는다(Issue #130).
         """
         if newest_stored is None:
             def stop(read: FeedRead, _entries: List[Dict[str, Any]]) -> bool:
                 return read.fetched >= self.max_reviews_per_app
         else:
             def stop(_read: FeedRead, entries: List[Dict[str, Any]]) -> bool:
-                return any(self._parse_reviewed_at(entry) <= newest_stored for entry in entries)
+                return any(not self._newer_than(entry, newest_stored) for entry in entries)
         return read_feed(
             app_id,
             url_template=self.reviews_rss_url,
             country=country or self.country,
             pages=pages or self.pages_to_crawl,
+            page_size=self.rss_page_size,
             timeout=self.timeout,
             delay=self.delay,
             on_page=stop,
-            retry=self.empty_page_retry,
+            retry=retry or self.empty_page_retry,
         )
+
+    def _joined_from(self, read: FeedRead) -> int:
+        """Index in ``read.entries`` where the part of the read that joins the stored reviews starts.
+
+        The read goes from the newest review down to the stored ones. A hole, an empty or partial page
+        before the last page read, or a failed request at the end, means reviews between it and the
+        stored ones may be missing. Only the pages below the last hole join the stored reviews; with
+        a failed request nothing does. Passing more would raise the app's newest stored time above
+        the hole, and the next crawl, which reads back only to that time, would never fill it.
+        """
+        if read.error:
+            return len(read.entries)
+        holes = [index for index, count in enumerate(read.page_counts[:-1]) if count < self.rss_page_size]
+        return sum(read.page_counts[:holes[-1] + 1]) if holes else 0
 
     def _newest_stored_review_times(self, app_ids: Sequence[str]) -> Dict[str, datetime]:
         """앱 ID마다 review_master_index에 저장된 가장 최근 App Store 리뷰 시각(review_created_at).
@@ -203,31 +241,44 @@ class AppStoreCrawler(BaseCrawler):
         return parquet_records
 
     def _crawl_app(
-        self, app_id: str, all_records: List[AppReviewSchema], newest_stored: Optional[datetime] = None
+        self,
+        app_id: str,
+        all_records: List[AppReviewSchema],
+        newest_stored: Optional[datetime] = None,
+        retry: Optional[EmptyPageRetry] = None,
     ) -> AppCrawlResult:
         """앱 하나를 읽고 신규 레코드를 all_records에 더한 뒤, 그 앱의 결과를 돌려준다.
 
-        ``newest_stored``가 있으면 그 시각보다 새 리뷰를 모두 넘기고(read_reviews), 없으면 최신
-        max_reviews_per_app건을 넘긴다. 그 시각과 같거나 오래된 리뷰는 이미 저장됐거나, 처음 수집 때
-        상한 밖이던 옛 리뷰라 넘기지 않는다(옛 리뷰는 백필이 맡는다). 같은 초에 달린 새 리뷰도 여기서
-        빠진다. 이미 저장된 리뷰는 collect_app_records가 한 번 더 거른다.
+        ``newest_stored``가 없으면 최신 max_reviews_per_app건을 넘긴다. 있으면 그 시각보다 새 리뷰를
+        넘기되, 읽기에 구멍이 있으면 저장된 리뷰에 이어지는 구멍 아래 쪽의 리뷰만 넘기고 구멍 위의
+        리뷰는 ``deferred``로 세어 다음 크롤에 맡긴다(_joined_from). 그 시각과 같거나 오래된 리뷰는
+        이미 저장됐거나 처음 수집 때 상한 밖이던 옛 리뷰라 넘기지 않는다(옛 리뷰는 백필이 맡는다).
+        같은 초에 달린 새 리뷰도 여기서 빠진다. 이미 저장된 리뷰는 collect_app_records가 한 번 더 거른다.
         읽은 뒤 레코드를 만드는 중의 예외(DB)는 읽은 건수와 함께 error로 남긴다. 읽는 중의
         예외는 호출자(run)가 error로 남긴다.
         """
-        read = self.read_reviews(app_id, newest_stored=newest_stored)
+        read = self.read_reviews(app_id, newest_stored=newest_stored, retry=retry)
+        deferred = 0
         if newest_stored is None:
             reviews_data = read.entries[:self.max_reviews_per_app]
         else:
-            reviews_data = [entry for entry in read.entries if self._parse_reviewed_at(entry) > newest_stored]
+            joined_from = self._joined_from(read)
+            deferred = sum(1 for entry in read.entries[:joined_from] if self._newer_than(entry, newest_stored))
+            reviews_data = [
+                entry for entry in read.entries[joined_from:] if self._newer_than(entry, newest_stored)
+            ]
         outcome = read_outcome(read, self.rss_page_size)
         counts = dict(
-            requests=read.requests, empty_responses=read.empty_responses, recovered_pages=read.recovered_pages
+            requests=read.requests, empty_responses=read.empty_responses, recovered_pages=read.recovered_pages,
+            retry_wait_seconds=read.retry_wait_seconds, deferred=deferred,
         )
         detail = None
         if outcome == OUTCOME_ERROR:
             detail = read.error
         elif outcome != OUTCOME_OK:
             detail = f'쪽별 리뷰 수 {read.page_counts}'
+        if deferred:
+            detail = f'{detail}; 구멍 위 리뷰 {deferred}건은 다음 크롤에서 다시 읽음'
         elif (
             newest_stored is not None and not read.stopped
             and read.page_counts == [self.rss_page_size] * self.pages_to_crawl
@@ -257,6 +308,14 @@ class AppStoreCrawler(BaseCrawler):
             self.logger.info(f"앱 ID {app_id}: 신규 리뷰 {new}건")
         return AppCrawlResult(app_id, outcome, fetched=len(reviews_data), new=new, detail=detail, **counts)
 
+    @staticmethod
+    def _read_nothing(result: AppCrawlResult) -> bool:
+        """The app read no review at all: an empty feed, or a request that failed before the first review."""
+        return (
+            result.fetched == 0 and result.deferred == 0
+            and result.outcome in (OUTCOME_FEED_EMPTY, OUTCOME_ERROR)
+        )
+
     def run(self) -> StoreCrawlSummary:
         """크롤러 실행: 모든 앱 순회 후 하루치 단일 파일을 MinIO에 업로드하고 결과를 돌려준다.
 
@@ -268,6 +327,10 @@ class AppStoreCrawler(BaseCrawler):
         저장된 리뷰가 없는 앱의 빈 피드는 리뷰가 원래 없는 앱일 수 있어 장애 근거로 세지 않는다.
         세지도 끊지도 않으므로 이런 앱이 목록 어디에 몇 개 있든 판정이 바뀌지 않는다(Issue #130).
         저장된 App Store 리뷰가 하나도 없으면(첫 수집) 그 구별을 할 수 없어 모든 빈 피드를 센다.
+        조회한 앱이 모두 리뷰를 하나도 못 읽었으면 세는 수와 상관없이 ``failure``를 채운다.
+
+        빈 쪽 재시도의 대기는 실행 전체에서 appstore.empty_page_retry_budget_seconds를 넘지 않는다.
+        앱마다 남은 예산을 넘기고, 다 쓰면 그 뒤의 빈 쪽은 한 번씩만 묻는다.
         """
         self.logger.info("App Store 크롤러 실행 시작")
 
@@ -283,6 +346,7 @@ class AppStoreCrawler(BaseCrawler):
         all_records = []
         nothing_read_in_a_row = 0
         newest_stored = self._newest_stored_review_times(app_ids)
+        retry_budget_left = self.empty_page_retry.max_wait_seconds
 
         for i, app_id in enumerate(app_ids, 1):
             if nothing_read_in_a_row >= self.max_consecutive_empty_feeds:
@@ -291,16 +355,20 @@ class AppStoreCrawler(BaseCrawler):
 
             self.logger.info(f"[{i}/{len(app_ids)}] 앱 ID: {app_id} 크롤링 시작...")
             try:
-                result = self._crawl_app(app_id, all_records, newest_stored.get(app_id))
+                result = self._crawl_app(
+                    app_id, all_records, newest_stored.get(app_id),
+                    replace(self.empty_page_retry, max_wait_seconds=retry_budget_left),
+                )
             except Exception as e:  # 읽는 중의 예외: 리뷰를 하나도 못 읽은 앱으로 센다
                 self.logger.exception(f"앱 ID {app_id} 크롤링 실패: {e}")
                 result = AppCrawlResult(app_id, OUTCOME_ERROR, detail=repr(e))
             summary.apps.append(result)
+            retry_budget_left -= result.retry_wait_seconds
 
             may_have_no_reviews = bool(newest_stored) and app_id not in newest_stored
             if result.outcome == OUTCOME_FEED_EMPTY and may_have_no_reviews:
                 pass  # 장애 근거도 정상 근거도 아니다
-            elif result.fetched == 0 and result.outcome in (OUTCOME_FEED_EMPTY, OUTCOME_ERROR):
+            elif self._read_nothing(result):
                 nothing_read_in_a_row += 1
             else:
                 nothing_read_in_a_row = 0
@@ -308,12 +376,15 @@ class AppStoreCrawler(BaseCrawler):
             if i < len(app_ids):
                 self.wait_between_requests()
 
+        requested = [app for app in summary.apps if app.outcome != OUTCOME_SKIPPED_AFTER_EMPTY_FEEDS]
         if nothing_read_in_a_row >= self.max_consecutive_empty_feeds:
-            skipped = sum(1 for app in summary.apps if app.outcome == OUTCOME_SKIPPED_AFTER_EMPTY_FEEDS)
             summary.failure = (
-                f"App Store RSS: 리뷰를 하나도 못 읽은 앱이 {nothing_read_in_a_row}개 연달아 나와 "
-                f"장애로 보고 남은 {skipped}개 앱은 조회하지 않음"
+                f"App Store RSS: 리뷰를 하나도 못 읽은 앱이 저장된 리뷰가 없는 앱의 빈 피드를 빼고 "
+                f"{nothing_read_in_a_row}개 이어져 장애로 보고 남은 "
+                f"{len(summary.apps) - len(requested)}개 앱은 조회하지 않음"
             )
+        elif requested and all(self._read_nothing(app) for app in requested):
+            summary.failure = f"App Store RSS: 조회한 앱 {len(requested)}개 모두 리뷰를 하나도 못 읽음"
 
         for app in summary.warnings:
             self.logger.warning(
@@ -323,7 +394,8 @@ class AppStoreCrawler(BaseCrawler):
         self.logger.info(
             f"크롤링 완료 - 앱 {len(app_ids)}개 중 경고 {len(summary.warnings)}개, "
             f"신규 리뷰 {len(all_records)}건, RSS 요청 {totals['requests']}회 "
-            f"(빈 응답 {totals['empty_responses']}회, 재시도로 회복한 쪽 {totals['recovered_pages']}개)"
+            f"(빈 응답 {totals['empty_responses']}회, 재시도로 회복한 쪽 {totals['recovered_pages']}개, "
+            f"재시도 대기 {totals['retry_wait_seconds']:.0f}초, 다음 크롤로 미룬 리뷰 {totals['deferred']}건)"
         )
 
         if all_records:

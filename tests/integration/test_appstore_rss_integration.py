@@ -227,32 +227,39 @@ def _entries_at(rss_review_entry, prefix, updated, count=PAGE_SIZE):
 
 @pytest.fixture
 def stored_reviews(test_db_engine, test_db_schema):
-    """Commit App Store apps with review_master_index rows, as earlier crawls and loads left them.
+    """Commit apps with review_master_index rows, as earlier crawls and loads left them.
 
-    ``stored_reviews(platform_app_id, newest=STORED_AT)`` commits the app and one review created at
-    ``newest``. The crawler reads them on its own connection, so they are committed, and deleted
-    afterwards.
+    ``stored_reviews(platform_app_id, *created_at, platform='APPSTORE')`` commits the app once and
+    one review per ``created_at`` (default: one at STORED_AT); calling it again for the same app adds
+    reviews, the way a load does. The crawler reads them on its own connection, so they are
+    committed, and deleted afterwards.
     """
-    app_ids = []
+    app_ids = {}
+    reviews = 0
 
-    def store(platform_app_id, newest=STORED_AT):
-        app_id = uuid7()
-        app_ids.append(app_id)
+    def store(platform_app_id, *created_at, platform='APPSTORE'):
+        nonlocal reviews
         with test_db_engine.begin() as conn:
-            conn.execute(
-                text("INSERT INTO apps (app_id, platform_app_id, platform_type, name) "
-                     "VALUES (:app_id, :platform_app_id, 'APPSTORE', 'Stored App')"),
-                {'app_id': app_id, 'platform_app_id': platform_app_id},
-            )
-            conn.execute(
-                text("INSERT INTO review_master_index (review_id, app_id, platform_review_id, platform_type, "
-                     "review_created_at, processing_status) "
-                     "VALUES (:review_id, :app_id, :platform_review_id, 'APPSTORE', :newest, 'CLEANED')"),
-                {'review_id': uuid7(), 'app_id': app_id, 'platform_review_id': f'stored-{platform_app_id}',
-                 'newest': newest},
-            )
+            if (platform, platform_app_id) not in app_ids:
+                app_ids[(platform, platform_app_id)] = uuid7()
+                conn.execute(
+                    text("INSERT INTO apps (app_id, platform_app_id, platform_type, name) "
+                         "VALUES (:app_id, :platform_app_id, :platform, 'Stored App')"),
+                    {'app_id': app_ids[(platform, platform_app_id)], 'platform_app_id': platform_app_id,
+                     'platform': platform},
+                )
+            for at in created_at or (STORED_AT,):
+                reviews += 1
+                conn.execute(
+                    text("INSERT INTO review_master_index (review_id, app_id, platform_review_id, platform_type, "
+                         "review_created_at, processing_status) "
+                         "VALUES (:review_id, :app_id, :platform_review_id, :platform, :at, 'CLEANED')"),
+                    {'review_id': uuid7(), 'app_id': app_ids[(platform, platform_app_id)],
+                     'platform_review_id': f'stored-{reviews}-{platform_app_id}', 'platform': platform, 'at': at},
+                )
 
     yield store
+    app_ids = list(app_ids.values())
     with test_db_engine.begin() as conn:
         conn.execute(text('DELETE FROM review_master_index WHERE app_id = ANY(:ids)'), {'ids': app_ids})
         conn.execute(text('DELETE FROM apps WHERE app_id = ANY(:ids)'), {'ids': app_ids})
@@ -327,13 +334,14 @@ def test_retries_are_counted_per_app_and_per_store(crawl_config, appstore_rss_se
     appstore = result.validations['appstore']
     counts = [(a['app_id'], a['outcome'], a['requests'], a['empty_responses'], a['recovered_pages'])
               for a in appstore['apps']]
+    # 912's pages 2-10 follow an empty page: asked once each and not counted as empty responses
     assert counts == [
         ('911', OUTCOME_OK, 3, 2, 1),
-        ('912', OUTCOME_FEED_EMPTY, RETRIES + PAGES, RETRIES + PAGES, 0),
+        ('912', OUTCOME_FEED_EMPTY, RETRIES + PAGES, RETRIES + 1, 0),
         ('913', OUTCOME_OK, 1, 0, 0),
     ]
     assert (appstore['requests'], appstore['empty_responses'], appstore['recovered_pages']) == (
-        4 + RETRIES + PAGES, 2 + RETRIES + PAGES, 1,
+        4 + RETRIES + PAGES, 3 + RETRIES, 1,
     )
 
 
@@ -379,13 +387,192 @@ def test_empty_apps_with_stored_reviews_count_toward_the_cutoff(
 def test_json_that_is_not_a_feed_keeps_the_reviews_read_before_it(
     crawl_config, appstore_rss_server, rss_review_entry, stored_reviews
 ):
-    """PR #131 review, item 5: a page answering ``{"feed": null}`` no longer loses page 1."""
+    """PR #131 review, item 5: a page answering ``{"feed": null}`` no longer loses page 1. The read
+    ends there as a failed request, so page 1 is held for the next crawl (PR #170 review), which
+    gets it once page 2 answers again."""
     stored_reviews('950')
-    appstore_rss_server.set_pages('950', _entries_at(rss_review_entry, 'n', '2026-12-05T10:00:00-07:00'))
+    page_1 = _entries_at(rss_review_entry, 'n', '2026-12-05T10:00:00-07:00')
+    appstore_rss_server.set_pages('950', page_1)
     appstore_rss_server.answer_body('950', 2, b'{"feed": null}')
     crawl_config.set_app_ids('appstore', '950')
 
+    [day_1] = AppStoreCrawler(crawl_config.path).run().apps
+    appstore_rss_server.bodies.pop(('950', 2))
+    appstore_rss_server.set_pages('950', page_1, _entries_at(rss_review_entry, 's', STORED_AT))
+    [day_2] = AppStoreCrawler(crawl_config.path).run().apps
+
+    assert (day_1.outcome, day_1.fetched, day_1.deferred) == (OUTCOME_ERROR, 0, PAGE_SIZE)
+    assert day_1.detail == (
+        "page 2: FeedShapeError('feed is NoneType, not an object'); "
+        f"구멍 위 리뷰 {PAGE_SIZE}건은 다음 크롤에서 다시 읽음"
+    )
+    assert (day_2.outcome, day_2.fetched, day_2.deferred) == (OUTCOME_OK, PAGE_SIZE, 0)
+
+
+# ========================================
+# D. Review follow-ups on PR #170: holes, the backstop, the wait budget, the stored boundary
+# ========================================
+
+NEWEST = '2026-12-05T10:00:00-07:00'
+NEWER = '2026-12-03T10:00:00-07:00'
+JOINED = '2026-12-02T10:00:00-07:00'  # newer than STORED_AT, older than NEWER
+
+
+def _hole_pages(rss_review_entry, app_id):
+    """Page 1 at NEWEST, page 2 at NEWER, page 3 with 45 reviews at JOINED and 5 at STORED_AT."""
+    return (
+        _entries_at(rss_review_entry, f'{app_id}-p1', NEWEST),
+        _entries_at(rss_review_entry, f'{app_id}-p2', NEWER),
+        _entries_at(rss_review_entry, f'{app_id}-p3', JOINED, PAGE_SIZE - 5)
+        + _entries_at(rss_review_entry, f'{app_id}-old', STORED_AT, 5),
+    )
+
+
+@pytest.mark.requires_db
+def test_a_hole_left_by_an_empty_page_is_filled_the_next_day(
+    crawl_config, appstore_rss_server, rss_review_entry, stored_reviews
+):
+    """Day 1 page 2 stays empty: only page 3, which joins the stored reviews, is passed on, and the
+    newest stored time rises only to it; day 2 reads back to it and gets pages 1 and 2."""
+    stored_reviews('941')
+    appstore_rss_server.set_pages('941', *_hole_pages(rss_review_entry, '941'))
+    appstore_rss_server.answer_empty_first('941', 2, times=RETRIES + 1)
+    crawl_config.set_app_ids('appstore', '941')
+
+    [day_1] = AppStoreCrawler(crawl_config.path).run().apps
+    stored_reviews('941', JOINED)  # day 1's load
+    [day_2] = AppStoreCrawler(crawl_config.path).run().apps
+
+    assert (day_1.outcome, day_1.fetched, day_1.deferred) == (OUTCOME_GAP, PAGE_SIZE - 5, PAGE_SIZE)
+    assert day_1.detail == (
+        f'쪽별 리뷰 수 {[PAGE_SIZE, 0, PAGE_SIZE]}; 구멍 위 리뷰 {PAGE_SIZE}건은 다음 크롤에서 다시 읽음'
+    )
+    assert (day_2.outcome, day_2.fetched, day_2.deferred, day_2.detail) == (OUTCOME_OK, 2 * PAGE_SIZE, 0, None)
+    assert appstore_rss_server.requested_pages('941') == [1, *[2] * (RETRIES + 1), 3, 1, 2, 3]
+
+
+@pytest.mark.requires_db
+def test_a_hole_left_by_a_failed_request_is_filled_the_next_day(
+    crawl_config, appstore_rss_server, rss_review_entry, stored_reviews
+):
+    """Day 1 page 2 answers 503: nothing joins the stored reviews, so nothing is passed on, the app
+    does not count as reading nothing, and day 2 gets all three pages."""
+    stored_reviews('951')
+    appstore_rss_server.set_pages('951', *_hole_pages(rss_review_entry, '951'))
+    appstore_rss_server.fail('951', 2, status=503)
+    crawl_config.set_app_ids('appstore', '951')
+
+    day_1_summary = AppStoreCrawler(crawl_config.path).run()
+    appstore_rss_server.statuses.pop(('951', 2))
+    [day_2] = AppStoreCrawler(crawl_config.path).run().apps
+
+    [day_1] = day_1_summary.apps
+    assert (day_1.outcome, day_1.fetched, day_1.deferred) == (OUTCOME_ERROR, 0, PAGE_SIZE)
+    assert day_1.detail.startswith('page 2: HTTPError(') and day_1.detail.endswith(
+        f'; 구멍 위 리뷰 {PAGE_SIZE}건은 다음 크롤에서 다시 읽음'
+    )
+    assert day_1_summary.failure is None  # it read reviews; they wait for the next crawl
+    assert (day_2.outcome, day_2.fetched, day_2.deferred) == (OUTCOME_OK, 3 * PAGE_SIZE - 5, 0)
+
+
+@pytest.mark.requires_db
+def test_every_requested_app_reading_nothing_fails_the_store(
+    crawl_config, appstore_rss_server, stored_reviews
+):
+    """Two apps with stored reviews, fewer than the cutoff, among apps without: a full outage
+    still fails the store (PR #170 review)."""
+    stored_reviews('960')
+    stored_reviews('961')
+    crawl_config.set_app_ids('appstore', '960', '962', '963', '961', '964', '965')
+
+    summary = AppStoreCrawler(crawl_config.path).run()
+
+    assert [a.outcome for a in summary.apps] == [OUTCOME_FEED_EMPTY] * 6
+    assert summary.failure == 'App Store RSS: 조회한 앱 6개 모두 리뷰를 하나도 못 읽음'
+
+
+@pytest.mark.requires_db
+def test_the_retry_wait_budget_is_shared_by_the_run(crawl_config, appstore_rss_server, rss_review_entry):
+    """The first app spends the whole budget on one retry; the second app is not asked again."""
+    backoff = 0.05
+    crawl_config.set_appstore(empty_page_retry_backoff_seconds=backoff, empty_page_retry_budget_seconds=backoff)
+    for app_id in ('970', '971'):
+        appstore_rss_server.set_pages(app_id, _page(rss_review_entry, app_id))
+    appstore_rss_server.answer_empty_first('970', 1, times=2)
+    appstore_rss_server.answer_empty_first('971', 1, times=1)
+    crawl_config.set_app_ids('appstore', '970', '971')
+
+    summary = AppStoreCrawler(crawl_config.path).run()
+
+    first, second = summary.apps
+    assert (first.requests, first.retry_wait_seconds, first.recovered_pages) == (2 + PAGES - 1, backoff, 0)
+    assert (second.requests, second.retry_wait_seconds, second.recovered_pages) == (PAGES, 0, 0)
+    assert summary.as_dict()['retry_wait_seconds'] == backoff
+
+
+@pytest.mark.requires_db
+def test_the_newest_app_store_review_is_the_boundary(
+    crawl_config, appstore_rss_server, rss_review_entry, stored_reviews
+):
+    """The newest of the app's stored reviews counts, not an older one, and a Play app with the same
+    platform id and a newer review is ignored (PR #170 review)."""
+    stored_reviews('980', '2026-11-20T09:00:00-07:00', STORED_AT)
+    stored_reviews('980', NEWER, platform='PLAYSTORE')
+    appstore_rss_server.set_pages(
+        '980',
+        _entries_at(rss_review_entry, 'a', NEWEST, 20) + _entries_at(rss_review_entry, 'b', JOINED, PAGE_SIZE - 20),
+        _entries_at(rss_review_entry, 'c', '2026-11-30T09:00:00-07:00'),
+    )
+    crawl_config.set_app_ids('appstore', '980')
+
     [app] = AppStoreCrawler(crawl_config.path).run().apps
 
-    assert (app.outcome, app.fetched) == (OUTCOME_ERROR, PAGE_SIZE)
-    assert app.detail == "page 2: FeedShapeError('feed is NoneType, not an object')"
+    assert (app.outcome, app.fetched) == (OUTCOME_OK, PAGE_SIZE)
+    assert appstore_rss_server.requested_pages('980') == [1, 2]
+
+
+@pytest.mark.requires_db
+@pytest.mark.parametrize('last_page', ['meets_the_stored_review', 'ends_the_feed'])
+def test_no_flag_when_the_read_reaches_the_stored_review_or_the_feed_end(
+    crawl_config, appstore_rss_server, rss_review_entry, stored_reviews, last_page
+):
+    stored_reviews('990')
+    pages = [_entries_at(rss_review_entry, f'p{n}', NEWEST) for n in range(1, PAGES)]
+    if last_page == 'meets_the_stored_review':
+        pages.append(_entries_at(rss_review_entry, 'last', NEWEST, PAGE_SIZE - 1)
+                     + _entries_at(rss_review_entry, 'stored', STORED_AT, 1))
+    else:
+        pages.append(_entries_at(rss_review_entry, 'last', NEWEST, 20))
+    appstore_rss_server.set_pages('990', *pages)
+    crawl_config.set_app_ids('appstore', '990')
+    crawler_logger = logging.getLogger(AppStoreCrawler.__name__.lower())  # BaseCrawler's logger name
+    warnings = _WarningRecords()
+    crawler_logger.addHandler(warnings)
+    try:
+        [app] = AppStoreCrawler(crawl_config.path).run().apps
+    finally:
+        crawler_logger.removeHandler(warnings)
+
+    assert (app.outcome, app.detail) == (OUTCOME_OK, None)
+    assert warnings.records == []
+
+
+@pytest.mark.requires_db
+def test_an_entry_without_a_readable_time_does_not_stop_or_break_the_read(
+    crawl_config, appstore_rss_server, rss_review_entry, stored_reviews
+):
+    """A null or offset-less ``updated`` is kept as new and never ends the read early."""
+    stored_reviews('995')
+    odd = _entries_at(rss_review_entry, 'odd', NEWEST, 2)
+    odd[0]['updated'] = None
+    odd[1]['updated'] = {'label': '2026-12-05T10:00:00'}
+    appstore_rss_server.set_pages(
+        '995', _entries_at(rss_review_entry, 'n', NEWEST, PAGE_SIZE - 2) + odd,
+        _entries_at(rss_review_entry, 's', STORED_AT),
+    )
+    crawl_config.set_app_ids('appstore', '995')
+
+    [app] = AppStoreCrawler(crawl_config.path).run().apps
+
+    assert (app.outcome, app.fetched) == (OUTCOME_OK, PAGE_SIZE)
+    assert appstore_rss_server.requested_pages('995') == [1, 2]

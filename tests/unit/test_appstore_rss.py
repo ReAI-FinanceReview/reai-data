@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from src.crawlers.appstore_rss import EmptyPageRetry, FeedRead, read_feed, read_outcome
+from src.crawlers.appstore_rss import EmptyPageRetry, FeedRead, read_feed, read_outcome, reviews_due
 from src.crawlers.crawl_outcome import (
     OUTCOME_ERROR,
     OUTCOME_FEED_EMPTY,
@@ -24,7 +24,8 @@ CONFIG = yaml.safe_load(
 PAGE_SIZE = CONFIG['appstore']['rss_page_size']
 PAGES = CONFIG['appstore']['pages_to_crawl']
 RETRIES = CONFIG['appstore']['empty_page_retries']
-RETRY = EmptyPageRetry(retries=RETRIES, backoff_seconds=0, page_size=PAGE_SIZE)
+BUDGET = CONFIG['appstore']['empty_page_retry_budget_seconds']
+RETRY = EmptyPageRetry(retries=RETRIES, backoff_seconds=0, max_wait_seconds=BUDGET)
 
 
 def _app_metadata_entry(name):
@@ -44,7 +45,7 @@ def _page(rss_review_entry, prefix, count=PAGE_SIZE):
 def _read(server, app_id, **overrides):
     args = dict(
         url_template=server.url_template, country=CONFIG['appstore']['country'], pages=PAGES,
-        timeout=CONFIG['global']['timeout'], delay=0,
+        page_size=PAGE_SIZE, timeout=CONFIG['global']['timeout'], delay=0,
     )
     args.update(overrides)
     return read_feed(app_id, **args)
@@ -121,10 +122,10 @@ def test_read_feed_asks_an_empty_page_1_again_until_it_has_reviews(appstore_rss_
 def test_read_feed_gives_up_on_a_page_after_the_configured_retries(appstore_rss_server):
     read = _read(appstore_rss_server, '122', pages=2, retry=RETRY)
 
-    # page 2 follows an empty page, not a full one, so it is asked once
+    # page 2 follows an empty page, not a full one: asked once, and its empty answer is not counted
     assert appstore_rss_server.requested_pages('122') == [1] * (RETRIES + 1) + [2]
     assert (read.page_counts, read.feed_empty) == ([0, 0], True)
-    assert (read.requests, read.empty_responses, read.recovered_pages) == (RETRIES + 2, RETRIES + 2, 0)
+    assert (read.requests, read.empty_responses, read.recovered_pages) == (RETRIES + 2, RETRIES + 1, 0)
 
 
 def test_read_feed_asks_again_for_an_empty_page_after_a_full_one(appstore_rss_server, rss_review_entry):
@@ -144,7 +145,7 @@ def test_read_feed_does_not_ask_again_for_the_empty_page_that_ends_the_feed(apps
     read = _read(appstore_rss_server, '124', pages=3, retry=RETRY)
 
     assert appstore_rss_server.requested_pages('124') == [1, 2, 3]
-    assert (read.page_counts, read.requests, read.empty_responses) == ([6, 0, 0], 3, 2)
+    assert (read.page_counts, read.requests, read.empty_responses) == ([6, 0, 0], 3, 0)  # no outage signal
     assert read_outcome(read, PAGE_SIZE) == OUTCOME_OK
 
 
@@ -166,20 +167,35 @@ def test_read_feed_waits_longer_before_each_retry(appstore_rss_server, rss_revie
 
     started = time.monotonic()
     read = _read(appstore_rss_server, '126', pages=1,
-                 retry=EmptyPageRetry(retries=RETRIES, backoff_seconds=backoff, page_size=PAGE_SIZE))
+                 retry=EmptyPageRetry(retries=RETRIES, backoff_seconds=backoff, max_wait_seconds=BUDGET))
 
-    assert time.monotonic() - started >= backoff * RETRIES * (RETRIES + 1) / 2  # 1, 2, ... RETRIES backoffs
+    waited = backoff * RETRIES * (RETRIES + 1) / 2  # 1, 2, ... RETRIES backoffs
+    assert time.monotonic() - started >= waited
     assert (read.page_counts, read.recovered_pages) == ([PAGE_SIZE], 1)
+    assert read.retry_wait_seconds == pytest.approx(waited)
 
 
-@pytest.mark.parametrize('page_counts, applies', [
+def test_read_feed_stops_asking_again_once_the_wait_budget_would_be_passed(appstore_rss_server, rss_review_entry):
+    """The first retry waits one backoff, within the budget; the second would wait two more."""
+    appstore_rss_server.set_pages('127', _page(rss_review_entry, 'p1'))
+    appstore_rss_server.answer_empty_first('127', 1, times=RETRIES)
+    backoff = 0.05
+
+    read = _read(appstore_rss_server, '127', pages=1,
+                 retry=EmptyPageRetry(retries=RETRIES, backoff_seconds=backoff, max_wait_seconds=backoff))
+
+    assert appstore_rss_server.requested_pages('127') == [1, 1]
+    assert (read.page_counts, read.recovered_pages, read.retry_wait_seconds) == ([0], 0, backoff)
+
+
+@pytest.mark.parametrize('page_counts, due', [
     ([], True),                 # page 1
     ([PAGE_SIZE], True),        # after a full page
     ([PAGE_SIZE, 6], False),    # after a partial page: the feed's own end
     ([0], False),               # after an empty page
 ])
-def test_empty_page_retry_applies_where_the_feed_should_have_reviews(page_counts, applies):
-    assert RETRY.applies(page_counts) is applies
+def test_reviews_are_due_on_page_1_and_after_a_full_page(page_counts, due):
+    assert reviews_due(page_counts, PAGE_SIZE) is due
 
 
 # ========================================

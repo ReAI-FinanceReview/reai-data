@@ -20,8 +20,10 @@ class AppCrawlResult:
     """One app's crawl: reviews taken from the store (``fetched``) and those not yet loaded (``new``).
 
     App Store apps also carry their RSS request counts (Issue #130): ``requests`` made, retries
-    included; ``empty_responses``, the answers without a review entry; and ``recovered_pages``, the
-    pages that came back empty and then had reviews on a retry. Play leaves them at 0.
+    included; ``empty_responses``, the answers without a review entry where reviews were due;
+    ``recovered_pages``, the pages that came back empty and then had reviews on a retry;
+    ``retry_wait_seconds``, the time spent waiting before retries; and ``deferred``, the reviews
+    read above a hole in the read and left for the next crawl. Play leaves them at 0.
     """
 
     app_id: str
@@ -32,6 +34,8 @@ class AppCrawlResult:
     requests: int = 0
     empty_responses: int = 0
     recovered_pages: int = 0
+    retry_wait_seconds: float = 0.0
+    deferred: int = 0
 
 
 @dataclass
@@ -57,6 +61,8 @@ class StoreCrawlSummary:
             'requests': sum(app.requests for app in self.apps),
             'empty_responses': sum(app.empty_responses for app in self.apps),
             'recovered_pages': sum(app.recovered_pages for app in self.apps),
+            'retry_wait_seconds': sum(app.retry_wait_seconds for app in self.apps),
+            'deferred': sum(app.deferred for app in self.apps),
             'storage_path': self.storage_path,
             'warnings': [
                 f'{app.app_id}: {app.outcome}' + (f' ({app.detail})' if app.detail else '')

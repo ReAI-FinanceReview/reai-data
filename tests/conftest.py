@@ -1267,6 +1267,11 @@ class CrawlConfig:
     def set_app_ids(self, store: str, *app_ids: str) -> None:
         self.app_id_files[store].write_text(''.join(f'{app_id}\n' for app_id in app_ids), encoding='utf-8')
 
+    def set_appstore(self, **values: Any) -> None:
+        """Override ``appstore`` keys in the written config (a retry wait or budget, say)."""
+        self.config['appstore'].update(values)
+        Path(self.path).write_text(yaml.safe_dump(self.config, allow_unicode=True), encoding='utf-8')
+
 
 @pytest.fixture
 def crawl_config(
