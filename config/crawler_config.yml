@@ -7,8 +7,10 @@ global:
 # App Store 크롤러 설정
 appstore:
   country: "kr"                    # 국가 코드
-  pages_to_crawl: 10               # 크롤링할 페이지 수
-  max_reviews_per_app: 10          # 앱당 최대 리뷰 수
+  pages_to_crawl: 10               # 크롤링할 페이지 수(RSS 상한은 10쪽, 500건)
+  # 저장된 리뷰가 없는 앱(처음 수집하는 앱)의 최대 리뷰 수. 저장된 리뷰가 있는 앱은 그 앱의 가장 최근 저장 리뷰 시각과
+  # 같거나 오래된 리뷰가 나오는 쪽까지 읽어(최대 pages_to_crawl 쪽) 그보다 새 리뷰를 건수와 상관없이 모두 모음(Issue #130)
+  max_reviews_per_app: 10
   # 아래 셋은 RSS 읽기(src/crawlers/appstore_rss.py)를 쓰는 AppStoreCrawler 와 app_version 백필이 함께 읽고, 코드 기본값은 없음
   # 고객 리뷰 RSS(최신순, 쪽 단위)
   reviews_rss_url: "https://itunes.apple.com/{country}/rss/customerreviews/page={page}/id={app_id}/sortby=mostRecent/json"

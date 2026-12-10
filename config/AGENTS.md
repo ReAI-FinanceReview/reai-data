@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-10T00:00:00Z -->
 
 # config
 
@@ -30,11 +30,14 @@ environment variables, and `paths.yml` only references them via `${VARIABLE}` pl
 - `crawler_config.yml` is the default `config_path` for crawlers, loaders, gold analyzers, and the
   CLI (`--config`). Removing a key can break several components at once — check
   `self.config.get(...)` call sites in `src/crawlers/` before pruning.
-- Review-volume knobs are currently set for testing (`appstore.max_reviews_per_app: 10`,
-  `playstore.reviews_per_app: 10`); raise them deliberately, not incidentally. The
-  `app_version` backfill ignores `appstore.max_reviews_per_app` and reads every page up to
-  `appstore.pages_to_crawl`.
+- Review-volume knobs: `playstore.reviews_per_app: 10` is still a testing value; raise it
+  deliberately, not incidentally. `appstore.max_reviews_per_app: 10` caps only an App Store app
+  without stored reviews (its first crawl); an app with stored reviews is read back to its newest
+  stored review, up to `appstore.pages_to_crawl` pages, so a busy day or a failed crawl loses
+  nothing (issue #130). The `app_version` backfill ignores `appstore.max_reviews_per_app` and reads
+  every page up to `appstore.pages_to_crawl`.
 - `appstore.reviews_rss_url`, `appstore.rss_page_size`, `appstore.max_consecutive_empty_feeds`,
+  `appstore.empty_page_retries`, `appstore.empty_page_retry_backoff_seconds`,
   the Play client keys above (`playstore.language` and `playstore.country` included),
   `playstore.page_size`, every key the backfill reads and every `playstore.contract_check` key have
   no coded default: `AppStoreCrawler.__init__`, `PlayStoreCrawler.__init__` (through

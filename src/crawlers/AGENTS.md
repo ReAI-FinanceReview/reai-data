@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-10T00:00:00Z -->
 
 # src/crawlers
 
@@ -22,12 +22,12 @@ one page per configured app and reports whether the answer still has the shape
 | File | Description |
 |------|-------------|
 | `base_crawler.py` | `BaseCrawler(ABC)`: config/app-id loading, request pacing, `collect_app_records()`, `save_crawl_batch()`, `save_daily_batch()`, `run()` template. Owns Parquet format consistency for all stores |
-| `appstore_crawler.py` | `AppStoreCrawler`: reads each app through `appstore_rss.read_feed` (`read_reviews`: stops once `appstore.max_reviews_per_app` reviews are in, never at an empty page); app-id file from `config.app_ids.appstore`. `run()` returns a `StoreCrawlSummary` with each app's `read_outcome`, and sets `failure` at the empty-feed cutoff (`appstore.max_consecutive_empty_feeds`). App name: the RSS app-metadata entry's `im:name`, else `app_{app_id}`. Record `app_version` comes from the entry's `im:version.label` via the static `_extract_app_version` |
+| `appstore_crawler.py` | `AppStoreCrawler`: reads each app through `appstore_rss.read_feed` with `EmptyPageRetry` from `appstore.empty_page_retries` / `appstore.empty_page_retry_backoff_seconds` (issue #130). `read_reviews` never stops at an empty page. An app with stored reviews is read until a page shows a review at or before its newest stored `review_master_index.review_created_at` (`_newest_stored_review_times`, one query per run; crawlers only read that table), up to `appstore.pages_to_crawl`, and only reviews newer than it are kept; an app without stored reviews stops once `appstore.max_reviews_per_app` reviews are in. App-id file from `config.app_ids.appstore`. `run()` returns a `StoreCrawlSummary` with each app's `read_outcome` and RSS counts, and sets `failure` at the empty-feed cutoff (`appstore.max_consecutive_empty_feeds`). App name: the RSS app-metadata entry's `im:name`, else `app_{app_id}`. Record `app_version` comes from the entry's `im:version.label` via the static `_extract_app_version` |
 | `playstore_crawler.py` | `PlayStoreCrawler`: reads each app through `playstore_reviews.fetch_reviews_page` (`get_playstore_reviews`: up to `playstore.reviews_per_app` newest reviews, at most `playstore.page_size` per request, following continuation tokens until a page has none; `run()` reads through `_read_reviews`, which also returns the `PlayReviewsError` that stopped it, and `get_playstore_reviews` raises it); app-id file from `config.app_ids.playstore`. `run()` returns a `StoreCrawlSummary` (`ok` / `feed_empty` / `error` per app; an app whose request failed is `error`, keeping as records and in `fetched` the reviews read before the failure) whose `failure` is `playstore_failure`: every app returned zero reviews. App name: the catalog `apps` row's name when that row exists, else `app_{app_id}`. Record `app_version` comes from `reviewCreatedVersion` via the static `_extract_app_version`, `None` when the store omits it |
 | `playstore_reviews.py` | The one Play reviews client, shared by `PlayStoreCrawler`, the backfill and the contract check (issue #133), replacing google-play-scraper: `fetch_reviews_page` (one batchexecute POST per page to the `playstore.reviews_url` template with RPC id `playstore.reviews_rpc_id`, through `requests` with TLS verification and `global.timeout`; raises `PlayReviewsError` on failure, as its subclass `PlayRequestError` when no answer could be read: retries run out, a TLS failure, any other `requests` error; a URL `requests` cannot use stays `PlayReviewsError`; transport errors are named by `_exception_classes` only), `parse_reviews_response` (also raises `PlayReviewsError` for a review without a non-empty string `reviewId`, an int `score` from 1 to 5 and an int epoch `at`, which every live review carried), `review_from_item` (google-play-scraper 1.2.7's payload positions for `reviewId`, `userName`, `score`, `content`, `at`, `thumbsUpCount`, `replyContent`, `repliedAt`, `reviewCreatedVersion`), `PlayPage` (`reviews`, `next_token`) and `play_reviews_settings` / `PlayReviewsSettings` |
 | `play_contract_check.py` | Opt-in live check of the Play answer (issue #137). `check_contract` requests the first page (newest first) of each `playstore.contract_check.apps` app once through `fetch_reviews_page`, waiting `global.delay_between_requests` between apps, and `check_app` / `check_reviews` give each app `ok`, `drift` or `inconclusive`. `PlayRequestError` is `inconclusive`. `drift` is any other `PlayReviewsError`, an empty first page, a full first page (`page_size` reviews) without a next-page token, a review whose `at` the client could not convert (for example a switch to milliseconds), a page that is not newest first (compared as instants, so the repeated hour of a DST change is no drift), an optional value of the wrong type (`OPTIONAL_FIELD_TYPES`), a field filled less often than `min_filled_ratio`, a reply without its time or the reverse, and a `reply_apps` app replying less often than `min_reply_ratio` among reviews older than `reply_min_age_days`; with no review that old the reply ratio goes to the app's `skipped` list instead. `ContractReport.status` lets `drift` win over `inconclusive`. A client error is reported as its type and message, which never quote the answer. Settings come from `contract_check_settings` / `load_settings` with no coded defaults, and a value the check cannot use raises `ValueError` before any request. Entry point: `scripts/check_play_contract.py`; runbook below |
 | `unified_crawler.py` | `UnifiedCrawler(config_path, stores)`: runs the chosen stores in order (`CRAWL_STORE_CHOICES`: `appstore`, `playstore`, `all` = App Store then Play) and returns one `StoreCrawlSummary` each. A store's crawler is built and run inside its own `try`, so its exception becomes that store's `failure` and the next store still runs. Deliberately **not** a `BaseCrawler` subclass |
-| `appstore_rss.py` | The one App Store RSS reader, shared by `AppStoreCrawler` and the backfill (issue #127): `read_feed` (URL from the `reviews_rss_url` template; reads up to `pages` without stopping at an empty page; `on_page` may stop it; a failed request ends it with `error` naming the page), `appstore_review_entries` (keeps entries with `im:rating`, dropping the app-metadata entry), `appstore_app_name`, `appstore_feed_complete`, `FeedRead` (`fetched`, `empty_pages`, `feed_empty`) and `read_outcome` (`error` / `feed_empty` / `gap` / `ok`) |
+| `appstore_rss.py` | The one App Store RSS reader, shared by `AppStoreCrawler` and the backfill (issue #127): `read_feed` (URL from the `reviews_rss_url` template; reads up to `pages` without stopping at an empty page; `on_page` may stop it; a failed request ends it with `error` naming the page), `appstore_review_entries` (keeps entries with `im:rating`, dropping the app-metadata entry), `appstore_app_name`, `appstore_feed_complete`, `FeedRead` (`fetched`, `empty_pages`, `feed_empty`, and the counts `requests` / `empty_responses` / `recovered_pages`), `EmptyPageRetry` (asks again for an empty page 1 or an empty page after a full one, waiting n × backoff before the n-th retry; issue #130), `FeedShapeError` (200 JSON that is not a feed ends the read as a failed request, naming types only) and `read_outcome` (`error` / `feed_empty` / `gap` / `ok`) |
 | `crawl_outcome.py` | Crawl outcome types: the `OUTCOME_*` constants, `AppCrawlResult` (per app: `outcome`, `fetched`, `new`, `detail`), `StoreCrawlSummary` (per store: `apps`, `storage_path`, `failure`, `warnings`, `as_dict`) and `playstore_failure` |
 | `app_version_backfill.py` | `backfill_app_versions()`: groups `app_reviews` rows with `app_version IS NULL` by app (`load_targets`, App Store first), re-fetches each app (`fetch_appstore_versions`, which reads through `appstore_rss.read_feed`, / `fetch_playstore_versions`, which reads through `playstore_reviews.fetch_reviews_page`), and writes or, in dry-run, counts the matches (`settle_app`, `UPDATE ... SET app_version, updated_at = NOW() ... AND app_version IS NULL`). Misses are split into `unmatched_confirmed` (the store's answer was read in full: `appstore_feed_complete`, or a Play stop in `PLAY_COMPLETE_STOPS`) and `unverified`. Play paging decisions live in `scan_play_page` / `play_stop_reason`. Settings come from `crawler_config.yml` (`load_settings`); `format_report` renders the per-app and per-platform report. Entry point: `scripts/backfill_app_version.py` |
 | `exceptions.py` | `ParquetWriteError` — Parquet write failure during the crawl stage |
@@ -68,6 +68,10 @@ None.
   empty pages out of 340; from 05:23 UTC every page of every app came back empty).
   `appstore_rss.read_feed` therefore never ends a read at an empty page: it counts it in
   `page_counts` and keeps reading up to `appstore.pages_to_crawl` (or until `on_page` stops it).
+  With an `EmptyPageRetry` (the crawl passes one, the backfill does not) it first asks again for an
+  empty page where reviews were due, page 1 or a page after a full one, because the empty answers
+  come at random per request (issue #130). An empty page after a partial one is the feed's end and
+  is asked once.
   An all-empty read is `feed_empty`. `appstore_feed_complete` accepts a read only when the pages
   are full up to the last non-empty one and, if empty pages follow, that one is partial
   (`appstore.rss_page_size`), which is how the feed ends for small apps.
@@ -79,7 +83,14 @@ None.
     empty or partial page). It counts apps that read no review at all, an empty feed or a request
     that failed before the first review, and after `appstore.max_consecutive_empty_feeds` of them
     in a row stops requesting (`skipped_after_empty_feeds`), still uploads what it read, and sets
-    `StoreCrawlSummary.failure`.
+    `StoreCrawlSummary.failure`. An empty feed from an app without stored reviews neither counts
+    nor resets the run (it may have no reviews at all), so where such apps sit in the list does not
+    change the verdict; when no app of the run has stored reviews (a first crawl) every empty feed
+    counts (issue #130).
+  - Crawl catch-up (issue #130): because an app with stored reviews is read back to its newest
+    stored review, a day the crawl failed, was cut off or skipped is filled by the next crawl, up
+    to `appstore.pages_to_crawl` pages (500 reviews). When all of those pages are newer than the
+    stored review the app's `detail` says reviews may still be missing and the crawler logs it.
 - A store fails as a whole only when its crawler raises (no app ids, `ParquetWriteError`, the
   database at `create_tables`) or reports `failure` (the App Store cutoff, every Play app empty).
   One app that is empty, has a gap, or fails is a warning: logged at WARNING by the crawler and
@@ -226,7 +237,10 @@ None.
 local `appstore_rss_server` (empty pages read past, `on_page` stop, failed request, app-metadata
 entry, `max_reviews_per_app` stop, one empty app as a warning, gap pages, the empty-feed cutoff and
 failed requests counting toward it, the count resetting) with Parquet writes off
-(`crawl_config`). `tests/unit/test_crawl_outcome.py` and
+(`crawl_config`). For issue #130 they also cover asking an empty page again (`answer_empty_first`)
+and the counts it leaves, JSON that is not a feed (`answer_body`), reading back to the newest
+stored review and catching up a failed day (`stored_reviews` commits `review_master_index` rows),
+and empty apps without stored reviews staying out of the cutoff. `tests/unit/test_crawl_outcome.py` and
 `tests/integration/test_crawl_outcome_integration.py` cover `playstore_failure` with Play review
 dicts, `run_crawl` store selection and per-store failure, the pipeline CLI crawl step, and an
 Airflow-style retry after the cutoff on the same day against a real MinIO bucket, `BatchLoader`

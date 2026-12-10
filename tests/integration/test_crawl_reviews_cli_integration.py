@@ -62,7 +62,10 @@ def test_exit_1_when_consecutive_empty_feeds_reach_the_cutoff(cli, crawl_config,
     result = _printed_result(capsys)
     assert result["status"] == "failed" and result["message"].startswith("crawl failed: appstore: App Store RSS:")
     for store_id in empty:
-        assert appstore_rss_server.requested_pages(store_id) == list(range(1, CONFIG["appstore"]["pages_to_crawl"] + 1))
+        # an empty page 1 is asked again empty_page_retries times; the pages after it once each
+        page_1_asked = [1] * (CONFIG["appstore"]["empty_page_retries"] + 1)
+        later_pages = list(range(2, CONFIG["appstore"]["pages_to_crawl"] + 1))
+        assert appstore_rss_server.requested_pages(store_id) == page_1_asked + later_pages
 
 
 @pytest.mark.requires_db

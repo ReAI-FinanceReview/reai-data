@@ -1275,7 +1275,8 @@ def crawl_config(
     """CrawlConfig on the test database with Parquet writes off (no object store, no DB rows).
 
     The crawlers' DatabaseConnector is pointed at the test database through ``DATABASE_URL``;
-    with ``ENABLE_PARQUET_WRITE=false`` a crawl only reads the store and touches no table.
+    with ``ENABLE_PARQUET_WRITE=false`` a crawl reads the store and writes no table. The App Store
+    crawler still reads ``review_master_index`` for each app's newest stored review (Issue #130).
     """
     monkeypatch.setenv('DATABASE_URL', test_db_url)
     monkeypatch.setenv('ENABLE_PARQUET_WRITE', 'false')
