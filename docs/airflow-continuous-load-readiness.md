@@ -24,7 +24,7 @@ Metabase/Grafana dashboard 구현을 추가하지 않는다.
 | 판정 | 의미 | Airflow 결과 |
 |---|---|---|
 | 크롤 앱 warning (`feed_empty`, `gap`, `error`) | 앱 하나가 리뷰 0건이거나, 빈 쪽 뒤에서 리뷰를 읽었거나, 요청이 실패함 | 그 스토어 task 성공, task 로그의 WARNING과 `RunResult.validations[store].warnings`로 확인 |
-| App Store 크롤 failure | 크롤러 예외, 또는 리뷰를 하나도 못 읽은 앱이 `appstore.max_consecutive_empty_feeds`개 연속(남은 앱은 조회 안 함, 읽은 리뷰는 업로드) | `crawl_appstore` 실패(재시도 후), `crawl_watcher` 실패, DAG 실패. 적재는 진행 |
+| App Store 크롤 failure | 크롤러 예외, 리뷰를 하나도 못 읽은 앱이 `appstore.max_consecutive_empty_feeds`개 이어짐(저장된 리뷰가 없는 앱의 빈 피드는 세지도 끊지도 않음. 남은 앱은 조회 안 함, 읽은 리뷰는 업로드), 또는 조회한 앱이 모두 리뷰를 하나도 못 읽음 | `crawl_appstore` 실패(재시도 후), `crawl_watcher` 실패, DAG 실패. 적재는 진행 |
 | Play 크롤 failure | 크롤러 예외, 또는 모든 앱이 리뷰 0건 | `crawl_playstore` 실패(재시도 후), `crawl_watcher` 실패, DAG 실패. 적재는 진행 |
 | `fresh_ingestion` warning | target date 신규 batch/review count가 0건 | 성공 가능, report 확인 |
 | `batch_state` failure | `PENDING`, `FAILED`, `RETRYING`, `DEAD_LETTER` batch가 남음 | task 실패 |
