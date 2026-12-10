@@ -68,6 +68,35 @@ playstore:
     # 답변 비율은 판정하지 않고 skipped 에 적음
     reply_min_age_days: 7
 
+# LLM 역할 설정. src/gold/llm_roles.py 가 읽고, 아래 키에는 코드 기본값이 없음
+llm:
+  # 역할별 호출 설정. temperature, top_p, top_k 같은 샘플링 값은 어느 역할에도 두지 않고 요청에 보내지도 않음(#17′)
+  # reasoning_effort: Responses API 의 reasoning.effort. gpt-6-luna 는 "none" 이 추론을 끔
+  # max_output_tokens: 응답 토큰 상한. 추론 토큰을 포함함
+  roles:
+    summary:                       # Gold 1문장 요약 (src/gold/action_analyzer.py)
+      provider: openai
+      model: gpt-6-luna
+      reasoning_effort: "none"
+      max_output_tokens: 300
+    dept_assign:                   # LLM 부서 배정 (src/gold/dept_assigner.py). 환경 변수 DEPT_ASSIGN_MODEL 이 있으면 model 대신 씀
+      provider: openai
+      model: gpt-6-luna
+      reasoning_effort: "none"
+      max_output_tokens: 300
+  # 쓰지 않는 모델 계열(#54). 환경 변수로 덮어쓴 값까지 포함해 최종 모델이 이 접두어로 시작하면 ValueError.
+  # tests/unit/test_no_banned_model_literals.py 가 src/ 의 문자열 상수도 이 목록으로 검사함
+  banned_model_prefixes:
+    - gpt-4
+    - gpt-5
+  # 모델별 단가(USD, 토큰 100만 개당). 호출 로그의 cost_usd 계산용이고, 표에 없는 모델의 cost_usd 는 null.
+  # 출처: https://developers.openai.com/api/docs/pricing (2026-12-10 확인)
+  prices:
+    gpt-6-luna:
+      input: 0.10
+      cached_input: 0.01
+      output: 0.50
+
 # 출력 설정
 output:
   enabled: true                   # 출력 활성화 여부
