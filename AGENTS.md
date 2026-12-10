@@ -63,8 +63,9 @@ Parquet, while state, index, and analytics tables live in PostgreSQL (pgvector).
   which variables exist.
 - `OPENAI_API_KEY` is needed by the Gold analyze step (embedding generation fails without it,
   `src/gold/embedding_generator.py:155-158`; the action-analysis LLM summary is skipped) and by the
-  `llm` department assigner (`src/gold/dept_assigner.py:600-603`). Crawl, load, cleanse, and
-  aggregate do not use it.
+  `llm` department assigner (`src/gold/dept_assigner.py:612-615`). Crawl, load, cleanse, and
+  aggregate do not use it. Which model those two LLM calls use is `llm.roles` in
+  `config/crawler_config.yml`, not code (see `src/gold/AGENTS.md`).
 
 ### Testing Requirements
 The suite tests against real PostgreSQL — SQLite substitutes and mocked databases are not accepted
