@@ -3,12 +3,18 @@
 Coverage:
 - reviews_assigned UPSERT 멱등성 (실제 PostgreSQL + 리비전 20260813_0002)
 - assign_batch, 실패 행 재시도, 두 배정기 공존, 실제 스키마의 리뷰 조인, 실행 토큰 합계
+- LLM 배정기의 dept_assign 역할 요청(샘플링 값 없음)과 로그(role, usage, cost_usd) — 로컬
+  Responses API 서버(``openai_api_server``)에 실제 HTTP 로 보낸 요청을 검사 (S0)
+- 금지된 DEPT_ASSIGN_MODEL: LLM 배정기는 오류를 남기고 꺼지며 dept_assign 스텝은 경고로 계속 (S0)
 
 This module holds the tests that need the test database or the test object store; the others
 are in ``tests/unit/test_gold_dept_assigner.py``.
 """
+import copy
 import json
-from datetime import datetime, timezone
+import logging
+from datetime import date, datetime, timezone
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -25,9 +31,15 @@ from src.gold.dept_assigner import (
     save_assignment,
     unclassified,
 )
+from src.gold.llm_roles import cost_usd, load_role
 from src.models.apps import App
-from src.models.enums import PlatformType, ProcessingStatusType
+from src.models.enums import AnalysisStatusType, PlatformType, ProcessingStatusType
+from src.models.llm_analysis_log import LLMAnalysisLog
 from src.models.review_master_index import ReviewMasterIndex
+from src.pipeline.steps import run_dept_assign
+
+ROOT = Path(__file__).resolve().parents[2]
+CONFIG_PATH = str(ROOT / "config" / "crawler_config.yml")
 
 
 # ─────────────────────────────────────────────
@@ -487,3 +499,205 @@ class TestRunTokenTotal:
         assigner = LLMAssigner.__new__(LLMAssigner)
 
         assert assigner.run_token_total(reviews_assigned_unique, []) == 0
+
+
+# ─────────────────────────────────────────────
+# H. dept_assign 역할 (S0) — 로컬 Responses API 서버
+# ─────────────────────────────────────────────
+
+class _Records(logging.Handler):
+    """한 로거의 레코드를 모은다. caplog 는 스크래치 워크트리 상위 pyproject.toml 의
+    ``-p no:logging`` 에 꺼질 수 있다 (tests/integration/test_appstore_rss_integration.py 참조)."""
+
+    def __init__(self, level):
+        super().__init__(level)
+        self.messages = []
+
+    def emit(self, record):
+        self.messages.append(record.getMessage())
+
+
+@pytest.fixture
+def records():
+    attached = []
+
+    def attach(name, level):
+        handler = _Records(level)
+        logging.getLogger(name).addHandler(handler)
+        attached.append((name, handler))
+        return handler.messages
+
+    yield attach
+    for name, handler in attached:
+        logging.getLogger(name).removeHandler(handler)
+
+
+@pytest.fixture
+def llm_env(openai_api_server, test_db_url, monkeypatch):
+    """LLM 배정기를 로컬 서버(더미 키)와 테스트 DB 에 붙인다. 저장소 .env 는 읽지 않는다."""
+    monkeypatch.setattr("src.gold.dept_assigner._load_env", lambda: None)
+    monkeypatch.setenv("OPENAI_BASE_URL", openai_api_server.base_url)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-dummy-not-a-key")
+    monkeypatch.setenv("DATABASE_URL", test_db_url)
+    monkeypatch.delenv("DEPT_ASSIGN_MODEL", raising=False)
+    monkeypatch.delenv("DEPT_PRODUCTION_ASSIGNER", raising=False)
+    return openai_api_server
+
+
+def _dept_choice_body(server, choice: dict) -> dict:
+    """요약 픽스처와 같은 응답 모양에 출력 텍스트만 DeptChoice JSON 으로 바꾼다."""
+    body = copy.deepcopy(server.default)
+    body["output"] = [{
+        "type": "message",
+        "id": "msg_s0_dept_assign",
+        "status": "completed",
+        "role": "assistant",
+        "content": [{
+            "type": "output_text",
+            "text": json.dumps(choice, ensure_ascii=False),
+            "annotations": [],
+            "logprobs": [],
+        }],
+    }]
+    return body
+
+
+@pytest.mark.requires_db
+@pytest.mark.integration
+class TestLLMAssignerOverTheLocalApi:
+    ORG_ID = "97"
+    KEYWORD = "s0배정키워드"
+
+    def _seed(self, session):
+        now = datetime.now(timezone.utc)
+        app = App(app_id=uuid7(), platform_app_id=f"s0-dept-{uuid7()}",
+                  platform_type=PlatformType.PLAYSTORE, name="S0 Dept App")
+        session.add(app)
+        platform_review_id = f"s0-dept-review-{uuid7()}"
+        review = ReviewMasterIndex(
+            review_id=uuid7(), app_id=app.app_id, platform_review_id=platform_review_id,
+            platform_type=PlatformType.PLAYSTORE, review_created_at=now, ingested_at=now,
+            processing_status=ProcessingStatusType.ANALYZED, is_active=True, is_reply=False)
+        session.add(review)
+        session.flush()
+        session.execute(
+            text("INSERT INTO organizations (org_id, org_name, role_responsibility, keywords) "
+                 "VALUES (:oid, 'S0 시험 부서', '시험용', ARRAY[:kw])"),
+            {"oid": self.ORG_ID, "kw": self.KEYWORD},
+        )
+        session.execute(
+            text("INSERT INTO reviews_preprocessed (review_id, platform_review_id, refined_text) "
+                 "VALUES (:rid, :prid, '로그인 화면에서 멈춰요')"),
+            {"rid": str(review.review_id), "prid": platform_review_id},
+        )
+        session.execute(
+            text("INSERT INTO review_aspects (review_id, keyword, sentiment_score) "
+                 "VALUES (:rid, :kw, 0.2)"),
+            {"rid": str(review.review_id), "kw": self.KEYWORD},
+        )
+        session.flush()
+        return review.review_id
+
+    def test_request_uses_the_role_and_the_log_keeps_role_usage_and_cost(
+        self, llm_env, test_db_session
+    ):
+        review_id = self._seed(test_db_session)
+        llm_env.push(200, _dept_choice_body(
+            llm_env, {"org_id": self.ORG_ID, "reason": "로그인 장애", "confidence": 0.8}))
+        role = load_role("dept_assign", CONFIG_PATH)
+        assigner = LLMAssigner(CONFIG_PATH)
+
+        result = assigner.assign(test_db_session, review_id)
+
+        assert result.assigned_dept == [self.ORG_ID]
+        assert result.is_failed is False
+
+        assert len(llm_env.requests) == 1
+        request = llm_env.requests[0]
+        assert request["model"] == role.model
+        assert request["reasoning"] == {"effort": role.reasoning_effort}
+        assert request["max_output_tokens"] == role.max_output_tokens
+        assert request["text"]["format"]["type"] == "json_schema"
+        assert [f for f in ("temperature", "top_p", "top_k") if f in request] == []
+
+        usage = llm_env.default["usage"]
+        expected_usage = {
+            "input_tokens": usage["input_tokens"],
+            "output_tokens": usage["output_tokens"],
+            "reasoning_tokens": usage["output_tokens_details"]["reasoning_tokens"],
+            "cached_tokens": usage["input_tokens_details"]["cached_tokens"],
+            "total_tokens": usage["total_tokens"],
+            "attempts": 1,
+        }
+        log = (
+            test_db_session.query(LLMAnalysisLog)
+            .filter_by(source_table=LLMAssigner.SOURCE_TABLE, source_record_id=str(review_id))
+            .one()
+        )
+        assert log.status == AnalysisStatusType.SUCCESS
+        assert log.model_name == role.model
+        assert "temperature" not in json.loads(log.params)
+        assert log.result_payload["role"] == "dept_assign"
+        assert log.result_payload["usage"] == expected_usage
+        assert log.result_payload["cost_usd"] == pytest.approx(
+            cost_usd(role.model, expected_usage, CONFIG_PATH))
+        assert log.result_payload["model_returned"] == llm_env.default["model"]
+        assert log.result_payload["choice"]["org_id"] == self.ORG_ID
+
+
+@pytest.mark.requires_db
+@pytest.mark.integration
+class TestBannedModelOverride:
+    """금지된 DEPT_ASSIGN_MODEL 이 남아 있어도 dept_assign 스텝(과 하류 집계)은 멈추지 않는다.
+
+    LLM 배정기는 마트가 읽는 배정기가 아니므로(기본 rule), 전량 실패는 스텝 경고로 끝난다
+    (src/pipeline/steps.py run_dept_assign). 요청은 하나도 나가지 않는다.
+    """
+
+    TARGET = date(2001, 2, 3)
+
+    @pytest.fixture
+    def committed_review(self, test_db_engine, test_db_schema):
+        """배정 스텝은 자기 세션으로 커밋하므로 대상 리뷰도 커밋해 두고 끝나면 지운다."""
+        app_id, review_id = uuid7(), uuid7()
+        at = datetime(self.TARGET.year, self.TARGET.month, self.TARGET.day, 12, tzinfo=timezone.utc)
+        with test_db_engine.begin() as conn:
+            conn.execute(
+                text("INSERT INTO apps (app_id, platform_app_id, platform_type, name) "
+                     "VALUES (:aid, :paid, 'PLAYSTORE', 'S0 Banned App')"),
+                {"aid": str(app_id), "paid": f"s0-banned-{app_id}"},
+            )
+            conn.execute(
+                text("INSERT INTO review_master_index (review_id, app_id, platform_review_id, "
+                     "platform_type, review_created_at, ingested_at, processing_status, "
+                     "is_active, is_reply) VALUES (:rid, :aid, :prid, 'PLAYSTORE', :at, :at, "
+                     "'ANALYZED', true, false)"),
+                {"rid": str(review_id), "aid": str(app_id), "prid": f"s0-banned-{review_id}", "at": at},
+            )
+        yield review_id
+        with test_db_engine.begin() as conn:
+            conn.execute(text("DELETE FROM reviews_assigned WHERE review_id = :rid"), {"rid": str(review_id)})
+            conn.execute(text("DELETE FROM review_llm_analysis_logs WHERE source_record_id = :rid"),
+                         {"rid": str(review_id)})
+            conn.execute(text("DELETE FROM review_master_index WHERE review_id = :rid"), {"rid": str(review_id)})
+            conn.execute(text("DELETE FROM apps WHERE app_id = :aid"), {"aid": str(app_id)})
+
+    def test_step_continues_with_a_warning_and_sends_nothing(
+        self, llm_env, committed_review, records, monkeypatch
+    ):
+        monkeypatch.setenv("DEPT_ASSIGN_MODEL", "gpt-4o-mini")
+        assigner_errors = records("src.gold.dept_assigner", logging.ERROR)
+        step_warnings = records("src.pipeline.steps", logging.WARNING)
+
+        result = run_dept_assign(target_date=self.TARGET.isoformat(), config_path=CONFIG_PATH)
+
+        assert result.status == "success", result.message
+        assert result.validations["llm"]["total"] == 1
+        assert result.validations["llm"]["failed"] == 1
+        assert result.validations["rule"]["failed"] == 0
+        assert llm_env.requests == []
+        assert any(
+            "'dept_assign'" in m and "gpt-4o-mini" in m and "DEPT_ASSIGN_MODEL" in m
+            for m in assigner_errors
+        ), assigner_errors
+        assert any("dept_assign(llm): 1/1 failed" in m for m in step_warnings), step_warnings
