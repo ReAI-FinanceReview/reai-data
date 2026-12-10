@@ -16,7 +16,7 @@ module in `../unit/`; the docstrings of both halves name each other.
 |------|-------------|
 | `test_backend_datamart_contract_integration.py` | The four Gold mart tables match the contract: columns, primary keys, indexes and foreign keys, the range-partitioned review list, the dashboard read shapes, and the rows the readiness step generates |
 | `test_backend_datamart_serving_readiness_integration.py` | The real pipeline CLI aggregate step fills the marts |
-| `test_post_aggregate_validation.py` | `PostAggregateValidator` checks, severities, and report shape |
+| `test_post_aggregate_validation_integration.py` | `PostAggregateValidator` checks, severities, and report shape, including `summary_null_rate` as a warning that never fails the run and its query (SKIPPED reviews do not count, an ANALYZED review without an action row does) |
 | `test_cleanse_integration.py` | `update_db_status` upserts into `reviews_preprocessed` without rewriting `review_id`, and dropping the duplicate Bronze rows a retried crawl leaves (test MinIO and test database) |
 | `test_gold_absa_analyzer_integration.py` | Colloquial-predicate and sentiment-quality cases, the SKIPPED path, and `process_batch` recording skipped reviews, against the test database |
 | `test_gold_embedding_generator_integration.py` | `process_batch` takes only CLEANED reviews and skips embedded ones |

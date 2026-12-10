@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-10T00:00:00Z -->
 
 # src/pipeline
 
@@ -15,7 +15,7 @@ retry-exhausted work.
 |------|-------------|
 | `steps.py` | `RunResult` dataclass and the step wrappers `run_crawl` (`store`: `appstore` / `playstore` / `all`), `run_load`, `run_cleanse`, `run_preprocess` (deprecated), `run_extract_features`, `run_action_analysis`, `run_generate_embeddings`, `run_gold`, `run_dept_assign`, `run_aggregate`, `run_post_aggregate_validation`, plus `run_steps()` which stops at the first non-success step |
 | `cli.py` | argparse entrypoint: `--steps` (default `crawl,load,cleanse,gold`, mirroring the DAG order), `--batch-size`, `--limit`, `--model-name`, `--config`, `--target-date`. Loads `.env` if present, logs each `RunResult`, returns 1 on the first failure |
-| `post_aggregate_validation.py` | `PostAggregateValidator.validate(target_date)` → `ValidationReport` of `ValidationCheck`s with severity `failure` / `warning` / `report` |
+| `post_aggregate_validation.py` | `PostAggregateValidator.validate(target_date)` → `ValidationReport` of `ValidationCheck`s with severity `failure` / `warning` / `report`. `summary_null_rate` (warning) flags a target date where more than `post_aggregate_validation.summary_null_rate_max` (config, no coded default) of the ANALYZED reviews have no LLM summary; its threshold logic is the pure `summary_null_rate_check` |
 | `failures.py` | `fetch_review_dead_letters()` (FAILED with `retry_count >= 3`) and `fetch_batch_dead_letters()` (`ingestion_batch` `DEAD_LETTER`), plus the equivalent raw SQL constants |
 | `validation.py` | `make_count_validation(input_count, output_count)` — simple row-count delta metrics |
 | `__init__.py` | Re-exports `RunResult` and the crawl/preprocess/features/embeddings/run_steps helpers |
@@ -65,7 +65,8 @@ None.
 ```bash
 PYTHONPATH=. uv run pytest \
   tests/unit/test_pipeline_steps.py tests/unit/test_cli_parsing.py tests/integration/test_pipeline_cli_validation.py \
-  tests/unit/test_pipeline_failures.py tests/integration/test_post_aggregate_validation.py \
+  tests/unit/test_post_aggregate_validation.py \
+  tests/unit/test_pipeline_failures.py tests/integration/test_post_aggregate_validation_integration.py \
   tests/integration/test_pipeline_integration.py tests/unit/test_crawl_outcome.py \
   tests/integration/test_crawl_outcome_integration.py -q
 ```
