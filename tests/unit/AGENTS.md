@@ -53,8 +53,10 @@ test database; the docstrings of both halves name each other.
 - A test that comes to need the test database or the test MinIO moves to `../integration/`; the
   sorting rule is in `../AGENTS.md`, and `conftest.py` stops any unit run that collects a test
   breaking it. git follows renames, so a branch that changed an old `tests/test_<module>.py` lands
-  its new tests here, database tests included, without a conflict; move those by hand to the
-  `_integration` half.
+  its new tests, without a conflict, in whichever half git finds more similar: `test_<module>.py`
+  here or `../integration/test_<module>_integration.py`. After such a merge, check both halves
+  and move each new test to the side the rule puts it on; the guard only catches service tests
+  left here, not service-free tests left in `../integration/`.
 - The repo root is `Path(__file__).resolve().parents[2]`.
 
 ### Testing Requirements

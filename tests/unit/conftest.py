@@ -4,8 +4,10 @@
 test under this folder whose fixture closure reaches a service fixture, or that carries a
 service marker, stops the run before any test executes, naming the test and the reason, so it
 moves to `tests/integration/` instead of failing later where the service is missing. git
-follows renames, so a branch that edited an old `tests/test_<module>.py` lands its new tests in
-`tests/unit/test_<module>.py` without a conflict; this guard is what catches that.
+follows renames, so a branch that edited an old `tests/test_<module>.py` can land its new tests,
+service tests included, in `tests/unit/test_<module>.py` without a conflict; this guard catches
+that. (git may pick the `_integration` half instead; a service-free test left there is not
+checked here.)
 
 The fixtures and markers themselves live in `tests/conftest.py`.
 `tests/unit/test_unit_service_guard.py` checks that every fixture named below is still defined
