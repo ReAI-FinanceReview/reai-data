@@ -1,10 +1,11 @@
 """Tests for the GoldActionAnalyzer LLM summary against the test database and a local API (S0)
 
 Coverage:
-- the Responses API request the summary role sends (effort, output cap, no sampling field),
-  asserted on the body the local server recorded
+- the Responses API request the summary role sends (effort, output cap, store=false, no sampling
+  field), asserted on the body the local server recorded
 - the single-ledger log payload {summary, role, usage, cost_usd, model_returned}
-- an answer without output text, a client error, a server error, a banned summary model
+- an answer without output text, a client error and a server error (the log keeps the error class
+  and the API's message), a banned summary model, an unreadable role config
 
 The OpenAI API is ``openai_api_server`` from ``tests/conftest.py``: real HTTP on 127.0.0.1 that
 replays ``tests/fixtures/llm_openai_responses_summary.json``. Expected values are read from that
@@ -20,6 +21,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from openai import BadRequestError, InternalServerError
 from uuid6 import uuid7
 
 from src.gold.action_analyzer import SUMMARY_INSTRUCTIONS, GoldActionAnalyzer
@@ -151,6 +153,8 @@ class TestSummaryRequest:
         assert request["model"] == role.model
         assert request["reasoning"] == {"effort": role.reasoning_effort}
         assert request["max_output_tokens"] == role.max_output_tokens
+        # Responses API stores by default; the old Chat Completions call stored nothing.
+        assert request["store"] is False
         assert request["instructions"] == SUMMARY_INSTRUCTIONS
         assert REVIEW_TEXT in request["input"]
         assert [field for field in SAMPLING_FIELDS if field in request] == []
@@ -175,6 +179,7 @@ class TestSummaryRequest:
         assert json.loads(log.params) == {
             "reasoning": {"effort": role.reasoning_effort},
             "max_output_tokens": role.max_output_tokens,
+            "store": False,
         }
         assert log.result_payload == {
             "summary": expected_text,
@@ -214,7 +219,8 @@ class TestSummaryFailures:
     def test_client_error_is_not_retried_and_leaves_no_summary(
         self, api_env, test_db_session, review_id
     ):
-        api_env.push(400, api_env.error_body("Unsupported parameter"))
+        reason = "Unsupported value: 'reasoning.effort' does not support 'none' with this model."
+        api_env.push(400, api_env.error_body(reason))
 
         assert GoldActionAnalyzer(CONFIG_PATH).process(test_db_session, review_id) is True
 
@@ -222,7 +228,9 @@ class TestSummaryFailures:
         assert _stored_summary(test_db_session, review_id) is None
         log = _summary_log(test_db_session, review_id)
         assert log.status == AnalysisStatusType.FAILED
-        assert log.error_message == "max retries exceeded"
+        # The rejected parameter's reason, not a generic retry message.
+        assert log.error_message.startswith(f"{BadRequestError.__name__}: ")
+        assert reason in log.error_message
 
     def test_server_error_is_retried_then_leaves_no_summary(
         self, api_env, test_db_session, review_id, monkeypatch
@@ -238,7 +246,11 @@ class TestSummaryFailures:
 
         assert len(api_env.requests) == expected_requests
         assert _stored_summary(test_db_session, review_id) is None
-        assert _summary_log(test_db_session, review_id).status == AnalysisStatusType.FAILED
+        log = _summary_log(test_db_session, review_id)
+        assert log.status == AnalysisStatusType.FAILED
+        # The last attempt's error, after every retry was spent.
+        assert log.error_message.startswith(f"{InternalServerError.__name__}: ")
+        assert "server error" in log.error_message
 
     def test_banned_summary_model_disables_the_call(
         self, api_env, test_db_session, review_id, tmp_path, analyzer_errors
@@ -252,6 +264,34 @@ class TestSummaryFailures:
 
         assert analyzer._llm is None
         assert any("'summary'" in message and "banned" in message for message in analyzer_errors)
+        assert analyzer.process(test_db_session, review_id) is True
+        assert api_env.requests == []
+        assert _stored_summary(test_db_session, review_id) is None
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            pytest.param(lambda config: config["llm"]["roles"]["summary"].pop("max_output_tokens"),
+                         id="no-role-key"),
+            pytest.param(lambda config: config["llm"]["roles"].pop("summary"), id="no-role"),
+            pytest.param(lambda config: config.pop("llm"), id="no-llm-section"),
+            pytest.param(None, id="no-config-file"),
+        ],
+    )
+    def test_unreadable_role_config_disables_the_call(
+        self, api_env, test_db_session, review_id, tmp_path, analyzer_errors, change
+    ):
+        """A config error disables the summary with an error log instead of failing gold_analyze."""
+        broken_config = tmp_path / "crawler_config.yml"
+        if change is not None:
+            config = yaml.safe_load(Path(CONFIG_PATH).read_text(encoding="utf-8"))
+            change(config)
+            broken_config.write_text(yaml.safe_dump(config, allow_unicode=True), encoding="utf-8")
+
+        analyzer = GoldActionAnalyzer(str(broken_config))
+
+        assert analyzer._llm is None
+        assert any("'summary'" in message for message in analyzer_errors), analyzer_errors
         assert analyzer.process(test_db_session, review_id) is True
         assert api_env.requests == []
         assert _stored_summary(test_db_session, review_id) is None

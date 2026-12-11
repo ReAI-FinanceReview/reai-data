@@ -5,7 +5,7 @@ Coverage:
 - _apply_lfs(): 각 LF 독립 동작, 다중 LF, zero votes
 - _build_record(): 정상 경로, 데이터 없음 failure
 - process(): 이미 분석됨 skip, 정상 적재, LLM 실패 시에도 저장
-- _generate_summary(): LLM 성공, 실패(max retry), client=None, 출력 텍스트 없음
+- _generate_summary(): LLM 성공, 실패(max retry, 오류 클래스와 메시지 기록), client=None, 출력 텍스트 없음
 
 The summary request and its log against a local Responses API server and the test database are in
 ``tests/integration/test_gold_action_analyzer_integration.py``.
@@ -193,6 +193,38 @@ class TestGenerateSummary:
 
         result = analyzer._generate_summary(session, uuid7(), "리뷰 텍스트")
         assert result is None
+
+    def test_failure_records_the_error_class_and_message(self):
+        """끝내 실패한 호출은 'max retries exceeded' 대신 마지막 오류의 클래스와 메시지를 남긴다."""
+        mock_llm = MagicMock()
+        mock_llm.responses.create.side_effect = RuntimeError("연결 끊김")
+
+        analyzer = _make_analyzer(llm_client=mock_llm)
+        session = MagicMock()
+        analyzer._generate_summary(session, uuid7(), "리뷰 텍스트")
+
+        log = session.add.call_args[0][0]
+        assert log.status == AnalysisStatusType.FAILED
+        assert log.error_message == "RuntimeError: 연결 끊김"
+
+    def test_error_recovered_by_a_retry_leaves_no_error_message(self):
+        """SUCCESS 로그에 앞선 시도의 오류가 남지 않는다 (error_message 는 FAILED 에서만)."""
+        from openai import RateLimitError as OAIRateLimitError
+
+        mock_llm = MagicMock()
+        mock_llm.responses.create.side_effect = [
+            OAIRateLimitError("rate limit", response=MagicMock(), body={}),
+            _FakeResponse("재시도 성공 요약입니다."),
+        ]
+
+        analyzer = _make_analyzer(llm_client=mock_llm)
+        session = MagicMock()
+        with patch("src.gold.action_analyzer.time.sleep"):
+            analyzer._generate_summary(session, uuid7(), "리뷰 텍스트")
+
+        log = session.add.call_args[0][0]
+        assert log.status == AnalysisStatusType.SUCCESS
+        assert log.error_message is None
 
     def test_llm_rate_limit_then_success(self):
         """1차 RateLimitError, 2차 성공 → 요약 반환 및 2회 호출 검증."""

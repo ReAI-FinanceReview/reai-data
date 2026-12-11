@@ -85,10 +85,13 @@ llm:
       reasoning_effort: "none"
       max_output_tokens: 300
   # 쓰지 않는 모델 계열(#54). 환경 변수로 덮어쓴 값까지 포함해 최종 모델이 이 접두어로 시작하면 ValueError.
-  # tests/unit/test_no_banned_model_literals.py 가 src/ 의 문자열 상수도 이 목록으로 검사함
+  # 비교 전에 소문자로 바꾸고 마지막 "/" 뒤만 보며 앞의 "ft:" 를 뗌(llm_roles.banned_prefix). 그래서
+  # <공급자>/<금지 모델>, ft:<금지 모델>:<조직>::<id> 꼴도 걸림. chatgpt- 는 GPT-4o/5 계열의 별칭 id(chatgpt-4o-latest 등)
+  # tests/unit/test_no_banned_model_literals.py 가 src/, scripts/, dags/ 의 문자열 상수도 같은 함수로 검사함
   banned_model_prefixes:
     - gpt-4
     - gpt-5
+    - chatgpt-
   # 모델별 단가(USD, 토큰 100만 개당). 호출 로그의 cost_usd 계산용이고, 표에 없는 모델의 cost_usd 는 null.
   # 출처: https://developers.openai.com/api/docs/pricing (2026-12-10 확인)
   prices:

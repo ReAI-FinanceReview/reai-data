@@ -3,7 +3,7 @@
 Coverage:
 - reviews_assigned UPSERT 멱등성 (실제 PostgreSQL + 리비전 20260813_0002)
 - assign_batch, 실패 행 재시도, 두 배정기 공존, 실제 스키마의 리뷰 조인, 실행 토큰 합계
-- LLM 배정기의 dept_assign 역할 요청(샘플링 값 없음)과 로그(role, usage, cost_usd) — 로컬
+- LLM 배정기의 dept_assign 역할 요청(샘플링 값 없음, store=false)과 로그(role, usage, cost_usd, retrieval_top_k) — 로컬
   Responses API 서버(``openai_api_server``)에 실제 HTTP 로 보낸 요청을 검사 (S0)
 - 금지된 DEPT_ASSIGN_MODEL: LLM 배정기는 오류를 남기고 꺼지며 dept_assign 스텝은 경고로 계속 (S0)
 
@@ -617,6 +617,8 @@ class TestLLMAssignerOverTheLocalApi:
         assert request["model"] == role.model
         assert request["reasoning"] == {"effort": role.reasoning_effort}
         assert request["max_output_tokens"] == role.max_output_tokens
+        # Responses API stores by default; the old Chat Completions call stored nothing.
+        assert request["store"] is False
         assert request["text"]["format"]["type"] == "json_schema"
         assert [f for f in ("temperature", "top_p", "top_k") if f in request] == []
 
@@ -636,7 +638,10 @@ class TestLLMAssignerOverTheLocalApi:
         )
         assert log.status == AnalysisStatusType.SUCCESS
         assert log.model_name == role.model
-        assert "temperature" not in json.loads(log.params)
+        params = json.loads(log.params)
+        assert not {"temperature", "top_p", "top_k"} & set(params)
+        # The retriever's top_k, named apart from the request params (#17′).
+        assert params["retrieval_top_k"] == assigner.retriever.top_k
         assert log.result_payload["role"] == "dept_assign"
         assert log.result_payload["usage"] == expected_usage
         assert log.result_payload["cost_usd"] == pytest.approx(

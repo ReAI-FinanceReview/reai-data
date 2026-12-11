@@ -53,7 +53,7 @@ try:
 except ImportError:
     pass
 
-from src.gold.llm_roles import cost_usd, extract_usage, load_role, request_params
+from src.gold.llm_roles import extract_usage, load_role, request_params
 from src.models.enums import AnalysisStatusType, ProcessingStatusType
 from src.models.llm_analysis_log import LLMAnalysisLog
 from src.models.review_action_analysis import ReviewActionAnalysis
@@ -297,6 +297,7 @@ class GoldActionAnalyzer:
 
         로그 result_payload 는 비용 원장이다: {summary, role, usage, cost_usd, model_returned}.
         출력 텍스트가 없는 응답도 과금되므로 같은 모양으로 남기고 FAILED(empty_output)로 둔다.
+        끝내 실패하면 error_message 에 마지막 오류의 클래스와 메시지를 남긴다(거부된 인자의 사유).
         """
         if not self._llm:
             return None
@@ -313,6 +314,7 @@ class GoldActionAnalyzer:
         session.flush()  # log.id 확보
 
         summary: Optional[str] = None
+        last_error: Optional[str] = None
         for attempt in range(1, self._MAX_RETRIES + 1):
             try:
                 resp = self._llm.responses.create(
@@ -326,7 +328,7 @@ class GoldActionAnalyzer:
                     "summary": output or None,
                     "role": self._LLM_ROLE,
                     "usage": usage,
-                    "cost_usd": cost_usd(self._role.model, usage, self._config_path),
+                    "cost_usd": self._role.cost_usd(usage),
                     "model_returned": getattr(resp, "model", None),
                 }
                 log.processed_at = datetime.now(timezone.utc)
@@ -339,14 +341,17 @@ class GoldActionAnalyzer:
                 log.status = AnalysisStatusType.SUCCESS
                 break
             except RateLimitError as exc:
+                last_error = f"{type(exc).__name__}: {exc}"
                 self.logger.warning(
                     f"[{review_id}] LLM RateLimit (시도 {attempt}): {exc}"
                 )
             except APIError as exc:
+                last_error = f"{type(exc).__name__}: {exc}"
                 self.logger.error(f"[{review_id}] LLM APIError (시도 {attempt}): {exc}")
                 if getattr(exc, "status_code", None) and exc.status_code < 500:
                     break
             except Exception as exc:
+                last_error = f"{type(exc).__name__}: {exc}"
                 self.logger.error(f"[{review_id}] LLM 오류 (시도 {attempt}): {exc}")
                 break
 
@@ -356,7 +361,7 @@ class GoldActionAnalyzer:
         if summary is None:
             log.status = AnalysisStatusType.FAILED
             if not log.error_message:
-                log.error_message = "max retries exceeded"
+                log.error_message = last_error or "max retries exceeded"
             log.processed_at = datetime.now(timezone.utc)
 
         return summary

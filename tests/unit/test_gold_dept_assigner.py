@@ -11,12 +11,14 @@ tests that need the test database are in ``tests/integration/test_gold_dept_assi
 """
 
 import importlib.util
+import json
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+import yaml
 from uuid6 import uuid7
 
 from src.gold.dept_assigner import (
@@ -589,7 +591,6 @@ def _make_llm_assigner(orgs, keywords_by_review, response=None):
     assigner.logger = MagicMock()
     assigner.db_connector = MagicMock()
     assigner.retriever = OrgCandidateRetriever(top_k=DEFAULT_TOP_K)
-    assigner._config_path = CONFIG_PATH
     assigner.role = load_role(LLMAssigner.LLM_ROLE, CONFIG_PATH)
     assigner._client = _FakeOpenAI(response) if response is not None else None
     return assigner, _FakeSession(orgs, keywords_by_review)
@@ -733,6 +734,18 @@ class TestLLMAssigner:
         assert log.result_payload["cost_usd"] > 0
         assert log.model_name == assigner.role.model
 
+    def test_log_params_name_the_retrieval_top_k_apart_from_request_params(self):
+        """검색기의 top_k 가 샘플링 값 top_k 로 읽히지 않는다 (#17′ 감사)."""
+        response = _FakeResponse(parsed=DeptChoice(org_id="1-1-2", reason="r", confidence=0.5))
+        assigner, session, rid = self._setup(response, ["로그인"])
+
+        assigner.assign(session, rid)
+
+        params = json.loads(session.added[0].params)
+        assert params["retrieval_top_k"] == DEFAULT_TOP_K
+        assert params["store"] is False
+        assert not {"temperature", "top_p", "top_k"} & set(params)
+
     def test_prompt_lists_candidates_with_matches(self):
         assigner, _ = _make_llm_assigner(self.ORGS, {})
         candidates = [
@@ -869,6 +882,52 @@ class TestLLMAssignerGuardrailAndConfig:
         result = assigner.assign(session, rid)
         assert result.is_failed is True
         assert session.added == []  # no call, so no log row
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            pytest.param(lambda config: config["llm"]["roles"]["dept_assign"].pop("max_output_tokens"),
+                         id="no-role-key"),
+            pytest.param(lambda config: config["llm"]["roles"].pop("dept_assign"), id="no-role"),
+            pytest.param(lambda config: config.pop("llm"), id="no-llm-section"),
+            pytest.param(lambda config: config["llm"].update(roles=["dept_assign"]), id="roles-not-a-mapping"),
+            pytest.param(None, id="no-config-file"),
+        ],
+    )
+    def test_unreadable_role_config_disables_the_assigner_with_an_error(
+        self, monkeypatch, tmp_path, change
+    ):
+        """설정 파일, llm 절, 역할 키가 없어도 예외로 dept_assign 스텝을 멈추지 않는다.
+        금지 모델과 같이 오류 로그(역할 이름)와 빈 클라이언트로 남는다."""
+        path = tmp_path / "crawler_config.yml"
+        if change is not None:
+            config = yaml.safe_load(Path(CONFIG_PATH).read_text(encoding="utf-8"))
+            change(config)
+            path.write_text(yaml.safe_dump(config, allow_unicode=True), encoding="utf-8")
+        monkeypatch.delenv("DEPT_ASSIGN_MODEL", raising=False)
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-test-dummy-not-a-key")
+        monkeypatch.setattr("src.gold.dept_assigner._load_env", lambda: None)
+        monkeypatch.setattr(
+            "src.gold.dept_assigner.DatabaseConnector", lambda *a, **k: MagicMock()
+        )
+        errors = []
+
+        class _Errors(logging.Handler):
+            def emit(self, record):
+                if record.levelno >= logging.ERROR:
+                    errors.append(record.getMessage())
+
+        handler = _Errors()
+        logger = logging.getLogger("src.gold.dept_assigner")
+        logger.addHandler(handler)
+        try:
+            assigner = LLMAssigner(str(path))
+        finally:
+            logger.removeHandler(handler)
+
+        assert assigner._client is None
+        assert assigner.role is None
+        assert any("'dept_assign'" in m for m in errors), errors
 
     def test_missing_api_key_disables_the_client(self, monkeypatch):
         """_init_client 의 분기. .env 재로드가 키를 되살리지 않도록 함께 막는다."""

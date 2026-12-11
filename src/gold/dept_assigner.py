@@ -36,7 +36,7 @@ from src.gold.assigner_ids import (  # noqa: F401  (기존 import 경로 유지�
     ASSIGNER_RULE,
     KNOWN_ASSIGNERS,
 )
-from src.gold.llm_roles import cost_usd, extract_usage, load_role, request_params
+from src.gold.llm_roles import extract_usage, load_role, request_params
 from src.models.enums import AnalysisStatusType
 from src.models.llm_analysis_log import LLMAnalysisLog
 from src.utils.db_connector import DatabaseConnector
@@ -587,7 +587,6 @@ class LLMAssigner(_BatchAssignerBase):
         # 조용히 무시된다. 형제 모듈처럼 .env 를 명시적으로 로드하고 인스턴스
         # 생성 시점에 읽는다.
         _load_env()
-        self._config_path = config_path
         try:
             self.role = load_role(self.LLM_ROLE, config_path)
         except ValueError as exc:
@@ -824,9 +823,11 @@ class LLMAssigner(_BatchAssignerBase):
             source_table=self.SOURCE_TABLE,
             source_record_id=str(review_id),
             model_name=self.role.model,
+            # retrieval_top_k 는 후보 검색기의 값이다. 요청 인자(샘플링 값 top_k 포함)와 섞여
+            # 읽히지 않도록 이름을 구분한다(#17′).
             params=json.dumps(
                 {**{k: v for k, v in request_params(self.role).items() if k != "model"},
-                 "top_k": self.retriever.top_k, "candidates": candidate_count},
+                 "retrieval_top_k": self.retriever.top_k, "candidates": candidate_count},
                 ensure_ascii=False,
             ),
             status=AnalysisStatusType.PROCESSING,
@@ -851,7 +852,7 @@ class LLMAssigner(_BatchAssignerBase):
             "choice": payload,
             "role": self.LLM_ROLE,
             "usage": usage,
-            "cost_usd": cost_usd(self.role.model, usage, self._config_path),
+            "cost_usd": self.role.cost_usd(usage),
             "model_returned": model_returned,
         }
         log.error_message = error
