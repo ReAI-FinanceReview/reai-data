@@ -585,7 +585,9 @@ def test_an_entry_without_a_readable_time_does_not_stop_or_break_the_read(
     ([7], 7, 0),
     # empty pages after a full page: the feed may go on below them, so everything waits
     ([PAGE_SIZE, PAGE_SIZE], 0, 2 * PAGE_SIZE),
-], ids=['ends_on_a_partial_page', 'one_partial_page', 'empty_after_a_full_page'])
+    # only the last page the read may ask for comes back empty
+    ([PAGE_SIZE] * 9, 0, 9 * PAGE_SIZE),
+], ids=['ends_on_a_partial_page', 'one_partial_page', 'empty_after_a_full_page', 'empty_last_page'])
 def test_where_a_read_without_the_stored_review_ends_decides_what_waits(
     crawl_config, appstore_rss_server, rss_review_entry, stored_reviews, pages, fetched, deferred
 ):
