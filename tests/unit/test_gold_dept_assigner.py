@@ -841,6 +841,8 @@ class TestLLMAssignerGuardrailAndConfig:
 
     def test_role_model_used_when_env_absent(self, monkeypatch):
         monkeypatch.delenv("DEPT_ASSIGN_MODEL", raising=False)
+        # __init__ reloads .env; without this stub a DEPT_ASSIGN_MODEL in the checkout's .env decides the result.
+        monkeypatch.setattr("src.gold.dept_assigner._load_env", lambda: None)
         monkeypatch.setattr(
             "src.gold.dept_assigner.DatabaseConnector", lambda *a, **k: MagicMock()
         )

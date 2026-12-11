@@ -153,7 +153,7 @@ def main(argv=None) -> int:
         return EXIT_USAGE
     try:
         role = load_role(args.role, args.config)
-    except (ValueError, KeyError, OSError) as exc:
+    except ValueError as exc:
         print(f"refused: {exc!r}; nothing was sent", file=sys.stderr)
         return EXIT_USAGE
     api_key = os.environ.get(API_KEY_ENV)

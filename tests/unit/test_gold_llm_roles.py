@@ -157,6 +157,14 @@ class TestResolveModel:
         with pytest.raises(ValueError, match="'summary'"):
             load_role("summary", str(path))
 
+    def test_yaml_syntax_error_is_a_value_error_naming_the_role(self, tmp_path):
+        """A broken file must disable the call like any other config error, not fail the step."""
+        path = tmp_path / "crawler_config.yml"
+        path.write_text("llm:\n  roles: [summary\n", encoding="utf-8")
+
+        with pytest.raises(ValueError, match="'summary'.*unusable"):
+            load_role("summary", str(path))
+
     def test_missing_config_file_is_a_value_error_naming_the_role(self, tmp_path):
         with pytest.raises(ValueError, match="'dept_assign'.*FileNotFoundError"):
             load_role("dept_assign", str(tmp_path / "absent.yml"))

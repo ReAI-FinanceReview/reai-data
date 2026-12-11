@@ -602,8 +602,11 @@ class TestLLMAssignerOverTheLocalApi:
         self, llm_env, test_db_session
     ):
         review_id = self._seed(test_db_session)
-        llm_env.push(200, _dept_choice_body(
-            llm_env, {"org_id": self.ORG_ID, "reason": "로그인 장애", "confidence": 0.8}))
+        answer = _dept_choice_body(
+            llm_env, {"org_id": self.ORG_ID, "reason": "로그인 장애", "confidence": 0.8})
+        # A dated snapshot unlike the requested alias, so recording role.model instead would fail.
+        answer["model"] = "gpt-6-luna-2026-11-20"
+        llm_env.push(200, answer)
         role = load_role("dept_assign", CONFIG_PATH)
         assigner = LLMAssigner(CONFIG_PATH)
 
@@ -646,7 +649,7 @@ class TestLLMAssignerOverTheLocalApi:
         assert log.result_payload["usage"] == expected_usage
         assert log.result_payload["cost_usd"] == pytest.approx(
             cost_usd(role.model, expected_usage, CONFIG_PATH))
-        assert log.result_payload["model_returned"] == llm_env.default["model"]
+        assert log.result_payload["model_returned"] == "gpt-6-luna-2026-11-20"
         assert log.result_payload["choice"]["org_id"] == self.ORG_ID
 
 

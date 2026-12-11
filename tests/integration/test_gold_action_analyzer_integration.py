@@ -194,6 +194,19 @@ class TestSummaryRequest:
 
 @pytest.mark.requires_db
 class TestSummaryFailures:
+    def test_model_returned_is_what_the_api_answered(self, api_env, test_db_session, review_id):
+        """A dated snapshot in the answer must be recorded as such (#17′), apart from the requested alias."""
+        dated = copy.deepcopy(_fixture_body())
+        dated["model"] = "gpt-6-luna-2026-11-20"
+        api_env.push(200, dated)
+        role = load_role("summary", CONFIG_PATH)
+
+        GoldActionAnalyzer(CONFIG_PATH).process(test_db_session, review_id)
+
+        log = _summary_log(test_db_session, review_id)
+        assert log.model_name == role.model
+        assert log.result_payload["model_returned"] == "gpt-6-luna-2026-11-20"
+
     def test_answer_without_output_text_is_a_failed_log(
         self, api_env, test_db_session, review_id, analyzer_errors
     ):

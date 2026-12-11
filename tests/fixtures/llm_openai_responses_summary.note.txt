@@ -12,8 +12,9 @@ What it is
   no key.
 
 How it is replaced
-- The user runs /home/opc/projects/reai/work/redesign-eval/commands/s0-smoke.sh (paid, < $0.01).
-  It runs scripts/llm_smoke.py --role summary --save-fixture with this JSON's path, which
+- The user runs scripts/llm_smoke.py --role summary --save-fixture with this JSON's path,
+  with REAI_LIVE_LLM=1 and only OPENAI_API_KEY exported (paid, < $0.01; the exact command is in
+  the S0 PR), which
   overwrites it with the raw body of one live gpt-6-luna response (no headers, checked to hold
   no API key).
 - Then change STATUS above to "LIVE CAPTURE <date>, model_returned <value>" and rerun

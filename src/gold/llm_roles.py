@@ -83,13 +83,13 @@ def load_role(role: str, config_path: str = DEFAULT_CONFIG_PATH) -> LLMRole:
     """역할 설정을 읽고 최종 모델과 단가를 정한다.
 
     Raises:
-        ValueError: 읽을 수 없는 설정 파일, 빠진 키(``llm`` 절, 역할, 역할의 키, 단가표),
+        ValueError: 읽을 수 없거나 YAML 문법이 틀린 설정 파일, 빠진 키(``llm`` 절, 역할, 역할의 키, 단가표),
             매핑이 아닌 절, 없는 역할, 지원하지 않는 공급자, 쓸 수 없는 값이나 단가, 금지된
             최종 모델. 메시지에 역할 이름이 있다.
     """
     try:
         return _load_role(role, config_path)
-    except (OSError, KeyError, TypeError) as exc:
+    except (OSError, KeyError, TypeError, yaml.YAMLError) as exc:
         raise ValueError(
             f"llm role '{role}': config {config_path} is unusable ({type(exc).__name__}: {exc})"
         ) from exc
