@@ -22,7 +22,7 @@ from pathlib import Path
 import pytest
 
 # Fixtures that connect to a real service. Every database fixture depends on `test_db_url`.
-SERVICE_FIXTURES = frozenset({"test_db_url", "minio_bucket"})
+SERVICE_FIXTURES = frozenset({"test_db_url", "oci_dev_storage"})
 # Markers that declare a test needs a real service.
 SERVICE_MARKERS = frozenset({"integration", "requires_db"})
 

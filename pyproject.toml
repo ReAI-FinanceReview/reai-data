@@ -6,10 +6,10 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "alembic>=1.18.4",
-    "boto3>=1.42.73",
     "emoji>=2.15.0",
     "flashtext>=2.7",
     "konlpy>=0.6.0",
+    "oci>=2.194.0",
     "openai>=2.29.0",
     "pandas>=3.0.1",
     "pgvector>=0.4.2",
@@ -31,7 +31,7 @@ dev = [
 
 [tool.uv]
 # Security floors for transitive deps (#141). Keep them until the minimums of
-# requests, botocore and httpx imply them; CI lock and advisory checks: #144.
+# requests, oci and httpx imply them; CI lock and advisory checks: #144.
 constraint-dependencies = [
     "certifi>=2026.10.18",  # GHSA-6q48-6c7w-9gw2
     "urllib3>=2.8.0",  # CVE-2026-44431, -44432, -97687, -97688, -97689

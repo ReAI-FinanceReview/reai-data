@@ -5,7 +5,7 @@ built from Play review dicts (``PlayStoreCrawler.run`` over ``play_reviews_serve
 ``tests/integration/test_playstore_reviews_integration.py``), and an unknown store fails without
 crawling.
 
-The step tests, which use the real test database and, for the re-run, a real MinIO bucket, are in
+The step tests, which use the real test database and, for the re-run, the OCI dev bucket, are in
 ``tests/integration/test_crawl_outcome_integration.py``.
 """
 from datetime import datetime

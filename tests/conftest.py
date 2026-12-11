@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from datetime import datetime, timezone
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Iterator, Optional
 from urllib.parse import parse_qs, urlsplit
 from uuid6 import uuid7
 
@@ -1289,44 +1289,75 @@ def crawl_config(
     return CrawlConfig(tmp_path, appstore_rss_server.url_template, play_reviews_server)
 
 
-@pytest.fixture
-def minio_bucket(monkeypatch):
-    """A new bucket on the test MinIO, exported as ``MINIO_*`` for MinIOClient; removed afterwards.
+@dataclass
+class OCIDevStorage:
+    """The OCI dev bucket as one test sees it (``oci_dev_storage``).
 
-    The server is docker-compose.test.yml's ``test-minio`` (``TEST_MINIO_API_PORT``, default 9002)
-    unless ``TEST_MINIO_ENDPOINT`` names another; the credentials default to that compose file's.
-    The test is skipped when no MinIO answers there; a MinIO that answers with an error (wrong
-    credentials, say) fails it.
+    ``client`` is the plain OCI SDK ``ObjectStorageClient``, so a test can check what is really
+    stored without going through ``OCIStorageClient``. ``prefix`` is the test's own
+    ``reai-test-<uuid>/``, which ``OCI_OBJECT_PREFIX`` puts in front of every object key.
     """
-    import boto3
-    from botocore.config import Config
-    from botocore.exceptions import BotoCoreError, ClientError
 
-    endpoint = os.getenv('TEST_MINIO_ENDPOINT', f"http://127.0.0.1:{os.getenv('TEST_MINIO_API_PORT', '9002')}")
-    access_key = os.getenv('TEST_MINIO_ACCESS_KEY', 'minio')
-    secret_key = os.getenv('TEST_MINIO_SECRET_KEY', 'minio123')
-    bucket = f'reai-test-{uuid7().hex}'
-    no_proxy = os.environ.get('NO_PROXY', '')
-    monkeypatch.setenv('NO_PROXY', ','.join(filter(None, [no_proxy, '127.0.0.1', 'localhost'])))
-    s3 = boto3.client(
-        's3', endpoint_url=endpoint, aws_access_key_id=access_key, aws_secret_access_key=secret_key,
-        config=Config(connect_timeout=2, retries={'max_attempts': 1}),
-    )
+    client: Any
+    namespace: str
+    bucket: str
+    prefix: str
+
+    def object_names(self) -> List[str]:
+        """Every object name under this test's prefix, the prefix included, read through all pages."""
+        import oci
+
+        response = oci.pagination.list_call_get_all_results(
+            self.client.list_objects, self.namespace, self.bucket, prefix=self.prefix
+        )
+        return [obj.name for obj in response.data.objects]
+
+    def keys(self) -> List[str]:
+        """The object keys under this test's prefix as the code names them, without the prefix."""
+        return [name.removeprefix(self.prefix) for name in self.object_names()]
+
+
+@pytest.fixture
+def oci_dev_storage(monkeypatch) -> Iterator[OCIDevStorage]:
+    """The OCI dev bucket named by ``TEST_OCI_BUCKET``, under a prefix of this test's own.
+
+    Skipped, with the reason, when ``TEST_OCI_BUCKET`` is unset. Authentication is the VM's
+    instance principal; when ``TEST_OCI_BUCKET`` is set but authenticating or reading the bucket
+    fails, the test fails instead of skipping. A bucket whose versioning is not ``Disabled``
+    (``Enabled``, or ``Suspended``, which still keeps old versions) fails the test before anything
+    is written: the instance principal reaches every bucket of the VM, so this check is what keeps
+    the tests off the production bucket. Exports ``OCI_BUCKET`` and
+    ``OCI_OBJECT_PREFIX=reai-test-<uuid>/`` for ``OCIStorageClient`` and deletes every object under
+    that prefix afterwards (the bucket's lifecycle rule removes what a killed run leaves behind).
+    """
+    bucket = os.getenv('TEST_OCI_BUCKET')
+    if not bucket:
+        pytest.skip(
+            'TEST_OCI_BUCKET is not set: OCI Object Storage tests need the dev bucket and the '
+            "VM's instance principal (docs/oci-object-storage.md)"
+        )
+    import oci
+
     try:
-        s3.create_bucket(Bucket=bucket)
-    except BotoCoreError as exc:  # no answer: connection refused, timed out, unknown host
-        pytest.skip(f'test MinIO not reachable at {endpoint}: {exc!r}')
-    except ClientError as exc:  # it answered and refused, e.g. InvalidAccessKeyId
-        pytest.fail(f'test MinIO at {endpoint} refused to create bucket {bucket}: {exc!r}')
-    for name, value in {
-        'MINIO_ENDPOINT': endpoint, 'MINIO_ACCESS_KEY': access_key,
-        'MINIO_SECRET_KEY': secret_key, 'MINIO_BUCKET': bucket,
-    }.items():
-        monkeypatch.setenv(name, value)
-    yield s3, bucket
-    for obj in s3.list_objects_v2(Bucket=bucket).get('Contents', []):
-        s3.delete_object(Bucket=bucket, Key=obj['Key'])
-    s3.delete_bucket(Bucket=bucket)
+        signer = oci.auth.signers.InstancePrincipalsSecurityTokenSigner()
+        client = oci.object_storage.ObjectStorageClient(
+            {'region': signer.region, 'tenancy': signer.tenancy_id}, signer=signer
+        )
+        namespace = client.get_namespace().data
+        versioning = client.get_bucket(namespace, bucket).data.versioning
+    except Exception as exc:  # set but unusable: report it, never skip
+        pytest.fail(f'TEST_OCI_BUCKET={bucket} is set, but authenticating or reading the bucket failed: {exc!r}')
+    if versioning != oci.object_storage.models.Bucket.VERSIONING_DISABLED:
+        pytest.fail(
+            f'refusing bucket {bucket}: its versioning is {versioning!r}, not '
+            f'{oci.object_storage.models.Bucket.VERSIONING_DISABLED!r}; tests write only to the dev bucket'
+        )
+    storage = OCIDevStorage(client, namespace, bucket, f'reai-test-{uuid7().hex}/')
+    monkeypatch.setenv('OCI_BUCKET', bucket)
+    monkeypatch.setenv('OCI_OBJECT_PREFIX', storage.prefix)
+    yield storage
+    for name in storage.object_names():
+        client.delete_object(namespace, bucket, name)
 
 
 # ========================================

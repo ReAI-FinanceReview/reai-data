@@ -144,10 +144,10 @@ def test_run_steps_passes_target_date_to_cleanse(mock_run_cleanse):
     assert mock_run_cleanse.call_args.kwargs["config_path"] == "config/custom.yml"
 
 
-@patch("src.utils.minio_client.MinIOClient")
+@patch("src.utils.oci_storage_client.OCIStorageClient")
 @patch("src.utils.db_connector.DatabaseConnector")
 @patch("src.processing.cleanse.ReviewCleaningPipeline")
-def test_run_cleanse_defaults_to_yesterday(mock_pipeline, mock_db, mock_minio):
+def test_run_cleanse_defaults_to_yesterday(mock_pipeline, mock_db, mock_storage):
     """날짜 생략 시 scripts/cleanse_reviews.py 와 같은 어제를 처리한다."""
     result = run_cleanse()
 
@@ -157,10 +157,10 @@ def test_run_cleanse_defaults_to_yesterday(mock_pipeline, mock_db, mock_minio):
     )
 
 
-@patch("src.utils.minio_client.MinIOClient")
+@patch("src.utils.oci_storage_client.OCIStorageClient")
 @patch("src.utils.db_connector.DatabaseConnector")
 @patch("src.processing.cleanse.ReviewCleaningPipeline")
-def test_run_cleanse_forwards_config_path_to_db_connector(mock_pipeline, mock_db, mock_minio):
+def test_run_cleanse_forwards_config_path_to_db_connector(mock_pipeline, mock_db, mock_storage):
     """--config 를 준 실행에서 cleanse 만 기본 설정 파일로 다른 DB 를 보면 안 된다."""
     result = run_cleanse(target_date="2025-01-15", config_path="config/custom.yml")
 
@@ -168,10 +168,10 @@ def test_run_cleanse_forwards_config_path_to_db_connector(mock_pipeline, mock_db
     assert mock_db.call_args.args == ("config/custom.yml",)
 
 
-@patch("src.utils.minio_client.MinIOClient")
+@patch("src.utils.oci_storage_client.OCIStorageClient")
 @patch("src.utils.db_connector.DatabaseConnector")
 @patch("src.processing.cleanse.ReviewCleaningPipeline")
-def test_run_cleanse_without_config_path_uses_connector_default(mock_pipeline, mock_db, mock_minio):
+def test_run_cleanse_without_config_path_uses_connector_default(mock_pipeline, mock_db, mock_storage):
     run_cleanse(target_date="2025-01-15")
 
     assert mock_db.call_args.args == ()

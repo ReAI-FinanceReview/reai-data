@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-11T00:00:00Z -->
 
 # src/loaders
 
@@ -31,14 +31,18 @@ None.
   batch does not poison the session for the remaining batches.
 - The loader owns only Bronze → index. Text cleansing belongs in `src/processing/`, analytics in
   `src/gold/`.
+- A batch's `storage_path` is a local Parquet path that exists, or else an object key in the bucket
+  named by `OCI_BUCKET` (the crawler writes bare `bronze/app_reviews/...` keys). No URI scheme is
+  parsed (#149). An absolute path that does not exist fails without reaching object storage.
 
 ### Testing Requirements
 ```bash
-PYTHONPATH=. uv run pytest tests/unit/test_batch_loader.py tests/integration/test_batch_loader_integration.py \
+PYTHONPATH=. uv run pytest tests/integration/test_batch_loader_integration.py \
   tests/integration/test_bronze_loading.py -q
 ```
-Database-backed tests need the Docker test database; start and connect it as described in
-`tests/AGENTS.md` (Testing Requirements).
+Database-backed tests need the Docker test database, and the tests that read a batch from object
+storage the OCI dev bucket (`oci_dev_storage`, skipped with the reason without `TEST_OCI_BUCKET`);
+start and connect them as described in `tests/AGENTS.md` (Testing Requirements).
 `tests/conftest.py` supplies `db_with_pending_batches`, which writes real Parquet files into a temp
 Bronze directory — use it rather than stubbing the reader. `db_with_failed_batches` only inserts
 batch rows whose `storage_path` points at files that do not exist, so it suits status and retry-count
@@ -52,9 +56,9 @@ UTC timestamps everywhere.
 
 ### Internal
 `src/models/ingestion_batch.py`, `src/models/review_master_index.py`, `src/models/enums.py`,
-`src/utils/db_connector.py`, `src/utils/minio_client.py`, `src/schemas/parquet/app_review.py`.
+`src/utils/db_connector.py`, `src/utils/oci_storage_client.py`, `src/schemas/parquet/app_review.py`.
 
 ### External
-`sqlalchemy`, `pyarrow`, `boto3`.
+`sqlalchemy`, `pyarrow`, `oci`.
 
 <!-- MANUAL: hand-maintained; keep this marker as the last line and add notes to their section (root AGENTS.md) -->

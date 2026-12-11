@@ -5,7 +5,7 @@ batchexecute POST in the shape captured from the live store on 2026-11-28: the `
 a ``wrb.fr`` entry whose payload holds the review arrays at [0] and the next-page token at
 [-2][-1], and no token on the last page. Review text and names are synthetic. No request reaches
 the live store and nothing is mocked. The ``PlayStoreCrawler`` tests, which use the real test
-database and, for Bronze, a real MinIO bucket, are in
+database and, for Bronze, the OCI dev bucket, are in
 ``tests/integration/test_playstore_reviews_integration.py``.
 """
 import json

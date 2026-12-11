@@ -5,7 +5,7 @@ batchexecute POST in the shape captured from the live store on 2026-11-28: the `
 a ``wrb.fr`` entry whose payload holds the review arrays at [0] and the next-page token at
 [-2][-1], and no token on the last page. Review text and names are synthetic. No request reaches
 the live store and nothing is mocked; the crawler runs against the real test database, and the
-Bronze test writes to a real MinIO bucket.
+Bronze tests write to the OCI dev bucket (``oci_dev_storage``).
 
 This module holds the tests that need the test database or the test object store; the client
 tests are in ``tests/unit/test_playstore_reviews.py``.
@@ -135,9 +135,9 @@ def test_a_page_without_reviews_but_with_a_token_ends_the_app_as_an_error(
 
 @pytest.mark.requires_db
 def test_a_later_page_failing_keeps_the_reviews_read_before_it(
-    crawl_config, play_reviews_server, play_review_item, minio_bucket, test_db_engine, monkeypatch
+    crawl_config, play_reviews_server, play_review_item, oci_dev_storage, test_db_engine, monkeypatch
 ):
-    from src.utils.minio_client import MinIOClient
+    from src.utils.oci_storage_client import OCIStorageClient
 
     monkeypatch.setenv('ENABLE_PARQUET_WRITE', 'true')
     page_size, app_id = 4, 'com.example.partial'
@@ -154,7 +154,7 @@ def test_a_later_page_failing_keeps_the_reviews_read_before_it(
         assert (app.outcome, app.fetched, app.new) == (OUTCOME_ERROR, page_size, page_size)
         assert app.detail.startswith('PlayReviewsError(') and 'HTTP 404' in app.detail
         assert summary.failure is None and storage_path is not None
-        rows = MinIOClient().get_parquet(storage_path).to_pylist()
+        rows = OCIStorageClient().get_parquet(storage_path).to_pylist()
         assert sorted(row['platform_review_id'] for row in rows) == [f'partial-{i}' for i in range(page_size)]
         assert len(play_reviews_server.requests_for(app_id)) == 2
     finally:
@@ -167,11 +167,11 @@ def test_a_later_page_failing_keeps_the_reviews_read_before_it(
 
 @pytest.mark.requires_db
 def test_crawled_reviews_reach_bronze_and_apps_keep_their_catalog_name(
-    crawl_config, play_reviews_server, play_review_item, minio_bucket, test_db_engine, monkeypatch
+    crawl_config, play_reviews_server, play_review_item, oci_dev_storage, test_db_engine, monkeypatch
 ):
     from uuid6 import uuid7
 
-    from src.utils.minio_client import MinIOClient
+    from src.utils.oci_storage_client import OCIStorageClient
 
     monkeypatch.setenv('ENABLE_PARQUET_WRITE', 'true')
     known, new = 'com.example.known', 'com.example.new'
@@ -195,7 +195,7 @@ def test_crawled_reviews_reach_bronze_and_apps_keep_their_catalog_name(
         storage_path = summary.storage_path
 
         assert summary.failure is None and storage_path is not None
-        rows = {row['platform_review_id']: row for row in MinIOClient().get_parquet(storage_path).to_pylist()}
+        rows = {row['platform_review_id']: row for row in OCIStorageClient().get_parquet(storage_path).to_pylist()}
         assert set(rows) == {'known-1', 'known-2', 'new-1'}
         assert {key: rows['known-1'][key] for key in (
             'platform_type', 'reviewer_name', 'review_text', 'rating', 'reply_comment', 'app_version'

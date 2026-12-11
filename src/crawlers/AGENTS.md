@@ -1,11 +1,11 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-10T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-11T00:00:00Z -->
 
 # src/crawlers
 
 ## Purpose
 Bronze-layer ingestion. Each crawler pulls reviews for its store's app-id list, converts the raw API
-payload into `AppReviewSchema` records, writes them as Parquet to MinIO, and registers an
+payload into `AppReviewSchema` records, writes them as Parquet to OCI Object Storage, and registers an
 `ingestion_batch` row in `PENDING`. Crawlers never write `review_master_index` — that is the load
 stage's job (`src/loaders/`), which keeps crawl failures isolated from DB state.
 Each store crawler's `run()` returns a `StoreCrawlSummary` (issue #127): an outcome per app
@@ -259,14 +259,15 @@ the wait budget per read and per run, and the counts it leaves, JSON that is not
 of the cutoff, and the every-app-read-nothing backstop. `tests/unit/test_crawl_outcome.py` and
 `tests/integration/test_crawl_outcome_integration.py` cover `playstore_failure` with Play review
 dicts, `run_crawl` store selection and per-store failure, the pipeline CLI crawl step, and an
-Airflow-style retry after the cutoff on the same day against a real MinIO bucket, `BatchLoader`
+Airflow-style retry after the cutoff on the same day against the OCI dev bucket, `BatchLoader`
 and `ReviewCleaningPipeline` (each review loaded once and cleansed once).
 `tests/unit/test_crawl_reviews_cli.py` and `tests/integration/test_crawl_reviews_cli_integration.py`
-cover `scripts/crawl_reviews.py` exit codes. `tests/unit/test_crawler_consistency.py` and
-`tests/integration/test_crawler_consistency_integration.py` cover `save_daily_batch` only: the
-MinIO upload happens before
-the `ingestion_batch` PENDING row, a failed upload opens no DB session, and a failed commit deletes
-the uploaded object. They drive `AppStoreCrawler` with stand-in records, so no test compares App
+cover `scripts/crawl_reviews.py` exit codes.
+`tests/integration/test_crawler_consistency_integration.py` covers `save_daily_batch` only, against
+the OCI dev bucket: the upload happens before
+the `ingestion_batch` PENDING row, a failed upload (to a bucket that does not exist) opens no DB
+session, a failed commit deletes the uploaded object, and empty records touch neither the bucket
+nor the database. It drives `AppStoreCrawler` with stand-in records, so no test compares App
 Store and Play Store output. `tests/integration/test_bronze_loading.py` covers the Parquet → DB handoff and
 each store's `app_version` mapping into Bronze. `tests/unit/test_playstore_reviews.py` covers the Play
 client over real HTTP against the local `play_reviews_server` (first, next, last and empty page,
@@ -283,8 +284,8 @@ fresh interpreter), and `tests/integration/test_playstore_reviews_integration.py
 `PlayStoreCrawler.run` over it (every app empty or failing fails
 the store, one failed app is a warning, a review whose positions moved makes its app an error, a
 page without reviews but with a token ends its app as an error, a later page failing keeps the
-earlier reviews into Bronze, paging up to `reviews_per_app`, reviews into Bronze through a real
-MinIO bucket with the catalog app name kept).
+earlier reviews into Bronze, paging up to `reviews_per_app`, reviews into Bronze through the OCI
+dev bucket with the catalog app name kept).
 `tests/unit/test_app_version_backfill.py` and `tests/integration/test_app_version_backfill_integration.py`
 cover the backfill: `fetch_appstore_versions`,
 `fetch_playstore_versions` and `backfill_app_versions` run over real HTTP against the local
@@ -312,7 +313,7 @@ fixture of the requests-mock plugin, which is in neither `pyproject.toml` nor `u
 means adding that dev dependency first.
 
 ```bash
-PYTHONPATH=. uv run pytest tests/unit/test_crawler_consistency.py \
+PYTHONPATH=. uv run pytest \
   tests/integration/test_crawler_consistency_integration.py tests/integration/test_bronze_loading.py \
   tests/unit/test_app_version_backfill.py tests/integration/test_app_version_backfill_integration.py \
   tests/unit/test_backfill_app_version_cli.py \
@@ -324,8 +325,9 @@ PYTHONPATH=. uv run pytest tests/unit/test_crawler_consistency.py \
   tests/unit/test_play_contract_check.py \
   tests/unit/test_check_play_contract_cli.py -q
 ```
-Database-backed tests need the Docker test database, and the re-run and Play Bronze tests the test
-MinIO; start and connect them as described in `tests/AGENTS.md` (Testing Requirements).
+Database-backed tests need the Docker test database, and the re-run, Play Bronze and
+`save_daily_batch` tests the OCI dev bucket (`TEST_OCI_BUCKET`, skipped with the reason when unset);
+start and connect them as described in `tests/AGENTS.md` (Testing Requirements).
 
 ### Common Patterns
 - App-id files are read with `read_app_ids()`, which skips blank lines and `#` comments.
@@ -335,12 +337,12 @@ MinIO; start and connect them as described in `tests/AGENTS.md` (Testing Require
 ## Dependencies
 
 ### Internal
-`src/utils/logger.py`, `src/utils/db_connector.py`, `src/utils/minio_client.py`,
+`src/utils/logger.py`, `src/utils/db_connector.py`, `src/utils/oci_storage_client.py`,
 `src/utils/parquet_writer.py`, `src/schemas/parquet/app_review.py`,
 `src/models/ingestion_batch.py`, `src/models/enums.py`, `config/app_ids/`,
 `config/crawler_config.yml`.
 
 ### External
-`requests`, `pyarrow`, `boto3`, `uuid6`, `pyyaml`.
+`requests`, `pyarrow`, `oci`, `uuid6`, `pyyaml`.
 
 <!-- MANUAL: hand-maintained; keep this marker as the last line and add notes to their section (root AGENTS.md) -->

@@ -8,9 +8,8 @@ This module tests the load stage of the Batch DLQ architecture:
 - Idempotency for loaded batches: LOADED batch is not reprocessed
 - Missing Parquet: file not found → FAILED
 - ReviewMasterIndex field validation after load
-
-This module holds the tests that need the test database or the test object store; the others
-are in ``tests/unit/test_batch_loader.py``.
+- Object storage: a batch's Parquet object is read from the OCI dev bucket (``oci_dev_storage``),
+  and a missing absolute local path fails without falling through to object storage
 """
 
 import pytest
@@ -28,6 +27,7 @@ from src.models.review_master_index import ReviewMasterIndex
 from src.models.ingestion_batch import IngestionBatch
 from src.models.enums import PlatformType, ProcessingStatusType, IngestionBatchStatusType
 from src.schemas.parquet.app_review import AppReviewSchema
+from src.utils.oci_storage_client import OCIStorageClient
 
 
 def _make_loader(test_db_session):
@@ -266,7 +266,7 @@ def test_review_id_is_uuid_v7(test_db_session, db_with_pending_batches, temp_bro
 # ========================================
 
 @pytest.mark.requires_db
-def test_service_id_populated_from_app_metadata(test_db_session):
+def test_service_id_populated_from_app_metadata(test_db_session, oci_dev_storage):
     """Test that service_id is populated in ReviewMasterIndex when app_metadata exists."""
     import pyarrow as pa
     from datetime import date
@@ -299,7 +299,7 @@ def test_service_id_populated_from_app_metadata(test_db_session):
         source_type=PlatformType.APPSTORE,
         platform_app_id='test_app_001',
         app_name='Test App',
-        storage_path='s3://bucket/test/file.parquet',
+        storage_path='bronze/app_reviews/year=2026/month=03/day=01/appstore_service_id.parquet',
         file_format='parquet',
         record_count=1,
         status=IngestionBatchStatusType.PENDING,
@@ -311,9 +311,8 @@ def test_service_id_populated_from_app_metadata(test_db_session):
     test_db_session.add(batch)
     test_db_session.commit()
 
+    OCIStorageClient().put_parquet(batch.storage_path, pa.Table.from_pylist([review_schema.model_dump()]))
     loader = _make_loader(test_db_session)
-    loader._minio = MagicMock()
-    loader._minio.get_parquet.return_value = pa.Table.from_pylist([review_schema.model_dump()])
 
     loader.load_pending_batches(limit=100)
 
@@ -325,8 +324,8 @@ def test_service_id_populated_from_app_metadata(test_db_session):
 
 
 @pytest.mark.requires_db
-def test_load_bare_minio_object_key_from_daily_crawl_batch(test_db_session):
-    """Daily crawler batches store a bare MinIO key; loader must read it from MinIO."""
+def test_load_bare_object_key_from_daily_crawl_batch(test_db_session, oci_dev_storage):
+    """Daily crawler batches store a bare object key; loader must read it from object storage."""
     import pyarrow as pa
     from datetime import date
 
@@ -382,14 +381,12 @@ def test_load_bare_minio_object_key_from_daily_crawl_batch(test_db_session):
     test_db_session.add(batch)
     test_db_session.commit()
 
+    OCIStorageClient().put_parquet(batch.storage_path, pa.Table.from_pylist([review_schema.model_dump()]))
     loader = _make_loader(test_db_session)
-    loader._minio = MagicMock()
-    loader._minio.get_parquet.return_value = pa.Table.from_pylist([review_schema.model_dump()])
 
     loaded = loader.load_pending_batches(limit=100)
 
     assert loaded == 1
-    loader._minio.get_parquet.assert_called_once_with(batch.storage_path)
     review = test_db_session.query(ReviewMasterIndex).filter_by(
         platform_review_id='daily_crawl_review_001'
     ).one()
@@ -403,7 +400,7 @@ def test_load_bare_minio_object_key_from_daily_crawl_batch(test_db_session):
 
 
 @pytest.mark.requires_db
-def test_daily_batch_missing_app_seed_fails_without_synthetic_daily_app(test_db_session):
+def test_daily_batch_missing_app_seed_fails_without_synthetic_daily_app(test_db_session, oci_dev_storage):
     """Daily crawl batches must rely on seeded App rows, not a synthetic daily_batch app."""
     import pyarrow as pa
 
@@ -438,9 +435,8 @@ def test_daily_batch_missing_app_seed_fails_without_synthetic_daily_app(test_db_
     test_db_session.add(batch)
     test_db_session.commit()
 
+    OCIStorageClient().put_parquet(batch.storage_path, pa.Table.from_pylist([review_schema.model_dump()]))
     loader = _make_loader(test_db_session)
-    loader._minio = MagicMock()
-    loader._minio.get_parquet.return_value = pa.Table.from_pylist([review_schema.model_dump()])
 
     loaded = loader.load_pending_batches(limit=100)
 
@@ -451,7 +447,7 @@ def test_daily_batch_missing_app_seed_fails_without_synthetic_daily_app(test_db_
 
 
 @pytest.mark.requires_db
-def test_service_id_none_when_no_app_metadata(test_db_session):
+def test_service_id_none_when_no_app_metadata(test_db_session, oci_dev_storage):
     """Test that service_id is None when no active app_metadata record exists."""
     import pyarrow as pa
 
@@ -485,7 +481,7 @@ def test_service_id_none_when_no_app_metadata(test_db_session):
         source_type=PlatformType.APPSTORE,
         platform_app_id='unknown_app',
         app_name='Unknown App',
-        storage_path='s3://bucket/test/no_meta.parquet',
+        storage_path='bronze/app_reviews/year=2026/month=03/day=01/appstore_no_meta.parquet',
         file_format='parquet',
         record_count=1,
         status=IngestionBatchStatusType.PENDING,
@@ -497,9 +493,8 @@ def test_service_id_none_when_no_app_metadata(test_db_session):
     test_db_session.add(batch)
     test_db_session.commit()
 
+    OCIStorageClient().put_parquet(batch.storage_path, pa.Table.from_pylist([review_schema.model_dump()]))
     loader = _make_loader(test_db_session)
-    loader._minio = MagicMock()
-    loader._minio.get_parquet.return_value = pa.Table.from_pylist([review_schema.model_dump()])
 
     loader.load_pending_batches(limit=100)
 
@@ -606,6 +601,27 @@ def test_load_bronze_file_without_app_version_column(test_db_session, temp_bronz
     stored = _load_local_bronze_file(test_db_session, app_id, parquet_path, len(legacy_rows))
 
     assert stored == {'legacy_review_001': None, 'legacy_review_002': None}
+
+
+# ========================================
+# E. LOCAL PATHS AND OBJECT STORAGE
+# ========================================
+
+def test_read_missing_absolute_parquet_path_fails_without_object_storage(tmp_path, oci_dev_storage):
+    """Absolute local paths must fail locally instead of falling through to object storage.
+
+    ``oci_dev_storage`` points the client at the dev bucket, so a fall-through would read there
+    (and fail with a 404 rather than FileNotFoundError) instead of reaching another bucket.
+    """
+    loader = BatchLoader.__new__(BatchLoader)
+    loader._storage = None
+
+    missing_path = tmp_path / "missing.parquet"
+
+    with pytest.raises(FileNotFoundError, match="Parquet file not found"):
+        loader._read_batch_table(str(missing_path))
+
+    assert loader._storage is None  # no client was built, so nothing was asked of the bucket
 
 
 if __name__ == '__main__':
