@@ -9,7 +9,7 @@ Coverage:
 
 The OpenAI API is ``openai_api_server`` from ``tests/conftest.py``: real HTTP on 127.0.0.1 that
 replays ``tests/fixtures/llm_openai_responses_summary.json``. Expected values are read from that
-JSON, so the tests keep working after the user-run live capture replaces it. The tests that need
+JSON, so the tests keep working when the user-run live capture is redone. The tests that need
 neither are in ``tests/unit/test_gold_action_analyzer.py``.
 """
 

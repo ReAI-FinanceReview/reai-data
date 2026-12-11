@@ -29,7 +29,7 @@ test says nothing about the real database. The `mock_appstore_api` HTTP stub fix
 |-----------|---------|
 | `unit/` | Tests that need no service: no database, no MinIO, no live store (see `unit/AGENTS.md`) |
 | `integration/` | Tests that need the test database, some also the test MinIO (see `integration/AGENTS.md`) |
-| `fixtures/` | Checked-in sample inputs: `dept_labels.sample.csv` for the assignment evaluator, and `llm_openai_responses_summary.json`, the Responses API body `openai_api_server` replays, with `llm_openai_responses_summary.note.txt` as its source note (JSON holds no comments). That JSON is a **documented-shape** fixture (written from the response type of the installed openai SDK) until the user-run live capture (`scripts/llm_smoke.py --save-fixture`, S0-4) replaces it before the S0 PR; the note's STATUS line says which it is. Data-only, flat (the exemption does not cover subfolders), so it deliberately has no `AGENTS.md` of its own |
+| `fixtures/` | Checked-in sample inputs: `dept_labels.sample.csv` for the assignment evaluator, and `llm_openai_responses_summary.json`, the Responses API body `openai_api_server` replays, with `llm_openai_responses_summary.note.txt` as its source note (JSON holds no comments). That JSON is a **live capture** of one gpt-6-luna summary response, written by the user-run `scripts/llm_smoke.py --save-fixture` (S0-4); the note's STATUS line records its date and returned model, and the note says how to re-capture it. Data-only, flat (the exemption does not cover subfolders), so it deliberately has no `AGENTS.md` of its own |
 
 A test belongs in `integration/` when its fixture closure includes `test_db_url` (every database
 fixture depends on it) or `minio_bucket`, or when it carries `@pytest.mark.integration` or
@@ -77,7 +77,7 @@ names the other. Within a folder the modules stay flat: one `test_<module>.py` p
   `openai_api_server` itself (`OPENAI_BASE_URL` = its `base_url`, a dummy `OPENAI_API_KEY`, both via
   monkeypatch) and lives in `integration/`; the server is used only from there. Assert request
   shape on `requests` (the recorded JSON) and read expected values from the fixture JSON, not
-  constants, so the tests keep passing once the live capture replaces it. Paid live runs are the
+  constants, so the tests keep passing when the fixture is re-captured. Paid live runs are the
   user's (`scripts/llm_smoke.py`, gated by `REAI_LIVE_LLM=1`). `minio_bucket` uses
   docker-compose.test.yml's `test-minio` (`TEST_MINIO_API_PORT`, default 9002) unless
   `TEST_MINIO_ENDPOINT` names another, creates its own bucket, and skips the test only when no MinIO

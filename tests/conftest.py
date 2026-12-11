@@ -1341,8 +1341,8 @@ class OpenAIResponsesServer:
 
     Every request body is recorded, parsed, in ``requests``. Answers queued with ``push`` go out
     first, in order; after them each request gets ``default``, the body in
-    ``tests/fixtures/llm_openai_responses_summary.json`` (a documented-shape response until the
-    user-run live capture replaces it; see the ``.note.txt`` beside it). A test points the openai
+    ``tests/fixtures/llm_openai_responses_summary.json`` (a live gpt-6-luna capture; see the
+    ``.note.txt`` beside it). A test points the openai
     client here itself, with ``OPENAI_BASE_URL=base_url`` and a dummy ``OPENAI_API_KEY`` set
     through monkeypatch. Used only from ``tests/integration``.
     """
