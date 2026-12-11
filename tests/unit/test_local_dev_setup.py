@@ -54,14 +54,18 @@ def read_env_template(path: str) -> dict[str, str]:
     return values
 
 
-def test_local_dev_compose_declares_postgres_and_minio():
+def test_compose_files_declare_postgres_and_no_object_storage_server():
+    # Object storage is the OCI dev bucket (docs/oci-object-storage.md), not a local server (#153).
     compose = load_compose()
+    test_compose = yaml.safe_load((ROOT / "docker-compose.test.yml").read_text())
 
-    assert "postgres" in compose["services"]
-    assert "minio" in compose["services"]
+    assert set(compose["services"]) == {"postgres"}
+    assert set(compose["volumes"]) == {"postgres-data"}
+    assert set(test_compose["services"]) == {"test-postgres"}
+    assert set(test_compose["volumes"]) == {"test-postgres-data-pg17"}
 
 
-def test_postgres_and_minio_ports_are_exposed_for_host_use():
+def test_postgres_port_is_exposed_for_host_use():
     compose = load_compose()
 
     # Deliberately not an exact-string match: overridability and the default are
@@ -71,7 +75,6 @@ def test_postgres_and_minio_ports_are_exposed_for_host_use():
     assert len(postgres_ports) == 1
     assert postgres_ports[0].endswith(":5432")
     assert compose_postgres_host_port_default() == "5432"
-    assert compose["services"]["minio"]["ports"] == ["9000:9000", "9001:9001"]
 
 
 def test_postgres_bind_address_has_its_own_optional_variable():
@@ -88,23 +91,14 @@ def test_postgres_bind_address_has_its_own_optional_variable():
     assert host_side.startswith("${POSTGRES_HOST_IP:+${POSTGRES_HOST_IP}:}"), mapping
 
 
-def test_minio_images_use_pinned_official_release_tags():
-    compose = load_compose()
-
-    # This pins local development to reviewed release tags.
-    assert compose["services"]["minio"]["image"] == "minio/minio:RELEASE.2025-09-07T16-13-09Z"
-    assert compose["services"]["minio-init"]["image"] == "minio/mc:RELEASE.2025-08-13T08-35-41Z"
-
-
-def test_local_env_template_uses_localhost_endpoints():
+def test_local_env_template_uses_the_local_database_and_the_dev_bucket():
     env = read_env_template(".env.local.example")
 
     # The port is not pinned here; test_local_env_template_derives_its_database_port
     # owns that contract so it can fail on its own.
     assert env["DATABASE_URL"].startswith("postgresql+psycopg2://reai:reai@localhost:")
     assert env["DATABASE_URL"].endswith("/reai")
-    assert env["MINIO_ENDPOINT"] == "localhost:9000"
-    assert env["MINIO_BUCKET"] == "reai-data"
+    assert env["OCI_BUCKET"] == "reai-dev"
 
 
 def resolve_env_file(env_path: Path) -> dict[str, str | None]:

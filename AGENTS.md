@@ -19,8 +19,8 @@ Parquet, while state, index, and analytics tables live in PostgreSQL (pgvector).
 | `uv.lock` | Locked dependency graph; install with `uv sync` (CI installs with `uv sync --frozen`, and a separate job runs `uv lock --check`) |
 | `.python-version` | Pins the interpreter to 3.12 |
 | `alembic.ini` | Alembic config (`script_location = alembic`, `prepend_sys_path = .`, UTC) |
-| `docker-compose.yml` | Local infra: PostgreSQL `pgvector/pgvector:pg17`, MinIO, bucket bootstrap; ports and env setup are in `docs/local-development.md` |
-| `docker-compose.test.yml` | Test infra: `test-postgres` on `${TEST_POSTGRES_PORT:-5433}`/testdb, `test-minio` on 9002/9003 |
+| `docker-compose.yml` | Local infra: PostgreSQL `pgvector/pgvector:pg17` only (object storage is the OCI dev bucket, `docs/oci-object-storage.md`); ports and env setup are in `docs/local-development.md` |
+| `docker-compose.test.yml` | Test infra: `test-postgres` on `${TEST_POSTGRES_PORT:-5433}`/testdb only; object storage tests use the OCI dev bucket (`TEST_OCI_BUCKET`) |
 | `.env.example` | The environment variables production code reads (Python outside `tests/`, `docker-compose.yml`, `${VAR}` placeholders in `config/*.yml`), most of them commented out with their default. Variables only tests read are in `tests/AGENTS.md`; the few given only in the shell are in `NOT_IN_TEMPLATE` of `tests/unit/test_env_templates.py`, which checks all three |
 | `.env.local.example` | Minimal local-stack env matching `docker-compose.yml` |
 | `reai.vuerd.json` | ERD source (vuerd format) for the physical schema |

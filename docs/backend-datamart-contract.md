@@ -345,7 +345,7 @@ depend on external store availability and LLM credentials.
 Before release, record a manual live smoke run separately from PR automation:
 
 ```bash
-docker compose up -d postgres minio minio-init
+docker compose up -d postgres
 PYTHONPATH=. uv run python scripts/bootstrap_db.py
 PYTHONPATH=. uv run python scripts/crawl_reviews.py
 PYTHONPATH=. uv run python scripts/load_reviews.py

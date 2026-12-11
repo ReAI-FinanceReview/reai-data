@@ -58,7 +58,8 @@ their unit halves are gone; the names keep the suffix.
 
 ### Testing Requirements
 ```bash
-docker compose -f docker-compose.test.yml up -d test-postgres test-minio
+docker compose -f docker-compose.test.yml up -d test-postgres
+export TEST_OCI_BUCKET=reai-dev   # optional: the object storage tests skip without it
 ./tests/run.sh integration
 ```
 That runs `uv run python -m pytest -q tests/integration`; see `../AGENTS.md` (Testing

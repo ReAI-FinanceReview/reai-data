@@ -103,7 +103,8 @@ pass to the same `pytest` command.
 
 ```bash
 ./tests/run.sh unit                   # no service needed (Windows: tests\run.cmd unit)
-docker compose -f docker-compose.test.yml up -d test-postgres test-minio
+docker compose -f docker-compose.test.yml up -d test-postgres
+export TEST_OCI_BUCKET=reai-dev       # optional: object storage tests, outside the Claude Code sandbox
 ./tests/run.sh                        # both suites, one line each
 PYTHONPATH=. uv run pytest            # full suite as one pytest run
 ```
