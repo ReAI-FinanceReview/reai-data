@@ -8,7 +8,7 @@ Pydantic validation layer for Parquet payloads on OCI Object Storage/NAS. Only B
 the crawlers build `AppReviewSchema` records before writing (`_build_parquet_records` in
 `src/crawlers/appstore_crawler.py` and `src/crawlers/playstore_crawler.py`) and the loader re-validates them on read
 (`src/loaders/batch_loader.py:127`). Silver is written straight from dicts
-(`src/processing/cleanse.py:269`) and no production code uses `ReviewPreprocessedSchema`.
+(`src/processing/cleanse.py:309`) and no production code uses `ReviewPreprocessedSchema`.
 
 ## Key Files
 

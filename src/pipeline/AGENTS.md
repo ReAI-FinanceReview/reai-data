@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-10T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-11T00:00:00Z -->
 
 # src/pipeline
 
@@ -57,6 +57,9 @@ None.
   analyzers). Do not hoist those imports to module scope.
 - `run_preprocess` is deprecated: it emits a `DeprecationWarning` and returns failure. Route
   cleansing through `scripts/cleanse_reviews.py`.
+- `run_cleanse` calls `ReviewCleaningPipeline.require_schema()` before `run()`, as
+  `scripts/cleanse_reviews.py` does: on a database below revision `20261215_0004` the step fails
+  with a message naming `alembic upgrade head` before it reads Bronze or writes anything.
 - Severity policy in the validator is deliberate — zero new reviews is a `warning`/`report`, while
   broken state transitions, mart gaps, and integrity violations are `failure` and fail the DAG
   (`docs/airflow-continuous-load-readiness.md`).

@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-10T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-11T00:00:00Z -->
 
 # src/models
 
@@ -23,7 +23,7 @@ queried — Gold analysis reads `ReviewPreprocessed` directly.
 | `review_master_index.py` | `ReviewMasterIndex` — central hub across Bronze → Silver → Gold; carries `processing_status`, `retry_count`, `error_message` |
 | `ingestion_batch.py` | `IngestionBatch` — Parquet batch ingestion state and batch-level DLQ |
 | `review.py` | `Review` — Bronze raw review. Also written to Parquet; the ORM path is used by `src/gold/action_analyzer.py:231` |
-| `review_preprocessed.py` | `ReviewPreprocessed` — Silver cleansed text, and the primary DB input to Gold analysis (`src/gold/absa_analyzer.py:239,635`). Also written to Parquet |
+| `review_preprocessed.py` | `ReviewPreprocessed` — Silver cleansed text, and the primary DB input to Gold analysis (`src/gold/absa_analyzer.py:239,635`). Also written to Parquet. Since revision `20261215_0004`: `review_id` is the primary key and a foreign key to `review_master_index` (`ON DELETE CASCADE`), plus `model_input_text`, `display_text`, `silver_version` (nullable, all set or all NULL: `ck_reviews_preprocessed_silver_all_or_none`) and `source_type` (`NOT NULL`, server default and only allowed value `SOURCE_TYPE_APP_REVIEW` = `'APP_REVIEW'`: `ck_reviews_preprocessed_source_type`). `tests/unit/test_database_schema.py` pins these names against the revision |
 | `review_embedding.py` | `ReviewEmbedding` — pgvector embedding column |
 | `review_aspects.py` | `ReviewAspect` — ABSA keyword/sentiment/category rows |
 | `review_action_analysis.py` | `ReviewActionAnalysis` — Snorkel actionability results and LLM summary |
