@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-10T00:00:00Z -->
 
 # dags
 
@@ -26,8 +26,9 @@ None.
 - The crawl is one task per store (`scripts/crawl_reviews.py --store appstore|playstore`, issue
   #127), so each store fails and retries (3 × 5 min) on its own. A store's task fails when its
   crawler raises or reports a store-level failure (App Store: `appstore.max_consecutive_empty_feeds`
-  apps in a row read no review; Play: every app returned zero); one empty app is only a warning in
-  the task log.
+  apps read no review, counted in a row without the empty feeds of apps that have no stored review,
+  or every requested app read none; Play: every app returned zero); one empty app is only a warning
+  in the task log.
 - `load_reviews` has `trigger_rule="all_done"`: it waits until both crawl tasks are finished,
   retries included, and runs even when one (or both) failed, loading whatever PENDING batches
   exist, including what a crawl stopped by the cutoff uploaded. A retry re-reads what the failed

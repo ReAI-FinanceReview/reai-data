@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-12-08T00:00:00Z | Updated: 2026-12-08T00:00:00Z -->
+<!-- Generated: 2026-12-08T00:00:00Z | Updated: 2026-12-10T00:00:00Z -->
 
 # tests/integration
 
@@ -26,7 +26,7 @@ module in `../unit/`; the docstrings of both halves name each other.
 | `test_bronze_loading.py` | Bronze Parquet → DB load integration |
 | `test_app_version_backfill_integration.py` | The `app_version` backfill against committed rows (`backfill_db`): target loading and ordering, dry-run / apply / re-run, `updated_at`, confirmed vs unverified misses, per-app commits, an app whose UPDATE fails on a held row lock being rolled back alone, no open transaction while waiting, the empty-feed cutoff, Play versions with the confirmed end, a failed Play request as an `error` row |
 | `test_backfill_app_version_cli_integration.py` | `scripts/backfill_app_version.py` `main()`: exit codes 0/1/3 (1 also for a failed Play request) and the `--platform` mapping, against the test database and the local RSS and Play servers |
-| `test_appstore_rss_integration.py` | `AppStoreCrawler` over the local RSS server: the `max_reviews_per_app` stop, a failed request, one empty app as a warning, gap pages, the empty-feed cutoff, what counts toward it and what resets it |
+| `test_appstore_rss_integration.py` | `AppStoreCrawler` over the local RSS server: the `max_reviews_per_app` stop, a failed request, one empty app as a warning, gap pages, the empty-feed cutoff, what counts toward it and what resets it; for issue #130, reading back to the newest stored review (committed `review_master_index` rows) and catching up a failed day, holes (an empty page, a 503, JSON that is not a feed) filled the next day, the newest App Store review as the boundary, the all-pages-newer flag and when it stays off, an entry without a readable time, per-app and per-store retry counts, the run-wide wait budget, empty apps without stored reviews kept out of the cutoff, and the every-app-read-nothing backstop |
 | `test_playstore_reviews_integration.py` | `PlayStoreCrawler.run` over the local Play server (every app empty or failing, one failed app as a warning, moved review positions as an error, an empty page with a token as an error, a later failed page keeping earlier reviews, token paging, Bronze through a real MinIO bucket) |
 | `test_crawl_outcome_integration.py` | `run_crawl` store selection and per-store failure, the CLI crawl step, and a same-day retry after the cutoff through a real MinIO bucket, `BatchLoader` and the cleanse (each review loaded once and cleansed once) |
 | `test_crawl_reviews_cli_integration.py` | `scripts/crawl_reviews.py` `main()`: exit codes 0/1 and the `--store` default |

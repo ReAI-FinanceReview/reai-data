@@ -46,8 +46,9 @@ dag = DAG(
 # Step 1: 리뷰 크롤링 (스토어별 태스크)
 # AppStoreCrawler / PlayStoreCrawler → MinIO Parquet + IngestionBatch PENDING
 # 스토어마다 따로 실패하고 따로 재시도한다(default_args 의 3회, 5분 간격). 스토어 단계가 실패하는
-# 경우는 크롤러 예외와 피드 장애 판정이다(App Store: 리뷰를 못 읽은 앱이 연달아
-# appstore.max_consecutive_empty_feeds 개, Play: 모든 앱 0건). 앱 하나가 빈 것은 경고다.
+# 경우는 크롤러 예외와 피드 장애 판정이다(App Store: 리뷰를 못 읽은 앱이 이어져
+# appstore.max_consecutive_empty_feeds 개(저장된 리뷰가 없는 앱의 빈 피드는 세지 않음), 또는 조회한
+# 앱이 모두 리뷰를 못 읽음, Play: 모든 앱 0건). 앱 하나가 빈 것은 경고다.
 crawl_appstore = BashOperator(
     task_id="crawl_appstore",
     bash_command=f"cd {PROJECT_ROOT} && PYTHONPATH=. {PYTHON_BIN} scripts/crawl_reviews.py --store appstore",

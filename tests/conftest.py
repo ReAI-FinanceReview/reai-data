@@ -682,6 +682,8 @@ class AppStoreRssServer:
     def __init__(self):
         self.pages: Dict[tuple, List[Dict[str, Any]]] = {}
         self.statuses: Dict[tuple, int] = {}
+        self.bodies: Dict[tuple, bytes] = {}
+        self.empty_answers_left: Dict[tuple, int] = {}
         self.requests: List[tuple] = []
         self.on_request = None  # called with (app_id, page) inside the handler, before answering
         rss = self
@@ -701,9 +703,11 @@ class AppStoreRssServer:
                     self.send_error(status)
                     return
                 feed = {'author': {'name': {'label': 'iTunes Store'}}, 'title': {'label': 'iTunes Store:사용자 후기'}}
-                if rss.pages.get(key):
+                if rss.empty_answers_left.get(key):
+                    rss.empty_answers_left[key] -= 1
+                elif rss.pages.get(key):
                     feed['entry'] = rss.pages[key]
-                body = json.dumps({'feed': feed}).encode('utf-8')
+                body = rss.bodies.get(key) or json.dumps({'feed': feed}).encode('utf-8')
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/json')
                 self.send_header('Content-Length', str(len(body)))
@@ -731,6 +735,17 @@ class AppStoreRssServer:
 
     def fail(self, app_id: str, page: int, status: int = 500) -> None:
         self.statuses[(app_id, page)] = status
+
+    def answer_empty_first(self, app_id: str, page: int, times: int) -> None:
+        """Answer the first ``times`` requests for that page with an empty feed, then serve the page.
+
+        That is the RSS outage of 2026-11-26 as a client sees it: HTTP 200 without entries, at
+        random, until a later request of the same page has the reviews."""
+        self.empty_answers_left[(app_id, page)] = times
+
+    def answer_body(self, app_id: str, page: int, body: bytes) -> None:
+        """Answer that page with HTTP 200 and ``body`` as given (JSON in a shape the RSS does not use)."""
+        self.bodies[(app_id, page)] = body
 
     def requested_pages(self, app_id: str) -> List[int]:
         return [page for requested_app, page in self.requests if requested_app == app_id]
@@ -1238,6 +1253,7 @@ class CrawlConfig:
         )
         config['global']['delay_between_requests'] = 0
         config['appstore']['reviews_rss_url'] = rss_url_template
+        config['appstore']['empty_page_retry_backoff_seconds'] = 0
         _point_play_at(config, play_server)
         config['output']['base_directory'] = str(tmp_path / 'crawler_output')
         self.app_id_files = {store: tmp_path / f'{store}_app_ids.txt' for store in ('appstore', 'playstore')}
@@ -1251,6 +1267,11 @@ class CrawlConfig:
     def set_app_ids(self, store: str, *app_ids: str) -> None:
         self.app_id_files[store].write_text(''.join(f'{app_id}\n' for app_id in app_ids), encoding='utf-8')
 
+    def set_appstore(self, **values: Any) -> None:
+        """Override ``appstore`` keys in the written config (a retry wait or budget, say)."""
+        self.config['appstore'].update(values)
+        Path(self.path).write_text(yaml.safe_dump(self.config, allow_unicode=True), encoding='utf-8')
+
 
 @pytest.fixture
 def crawl_config(
@@ -1259,7 +1280,8 @@ def crawl_config(
     """CrawlConfig on the test database with Parquet writes off (no object store, no DB rows).
 
     The crawlers' DatabaseConnector is pointed at the test database through ``DATABASE_URL``;
-    with ``ENABLE_PARQUET_WRITE=false`` a crawl only reads the store and touches no table.
+    with ``ENABLE_PARQUET_WRITE=false`` a crawl reads the store and writes no table. The App Store
+    crawler still reads ``review_master_index`` for each app's newest stored review (Issue #130).
     """
     monkeypatch.setenv('DATABASE_URL', test_db_url)
     monkeypatch.setenv('ENABLE_PARQUET_WRITE', 'false')

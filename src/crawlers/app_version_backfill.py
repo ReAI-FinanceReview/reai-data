@@ -391,6 +391,7 @@ def fetch_appstore_versions(target: AppTargets, settings: BackfillSettings) -> F
         url_template=settings.appstore_reviews_rss_url,
         country=settings.appstore_country,
         pages=settings.appstore_pages,
+        page_size=settings.appstore_rss_page_size,
         timeout=settings.timeout_seconds,
         delay=settings.delay_seconds,
         on_page=all_matched,
