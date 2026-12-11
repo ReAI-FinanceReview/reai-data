@@ -29,7 +29,6 @@ from src.gold.dept_assigner import _LLM_INSTRUCTIONS, UNCLASSIFIED, DeptChoice  
 from src.gold.llm_roles import (  # noqa: E402
     DEFAULT_CONFIG_PATH,
     LLMRole,
-    cost_usd,
     extract_usage,
     load_role,
     request_params,
@@ -95,7 +94,6 @@ def _send(client, role: LLMRole):
 def run_smoke(
     client,
     role: LLMRole,
-    config_path: str = DEFAULT_CONFIG_PATH,
     save_fixture: Optional[Path] = None,
     secret: Optional[str] = None,
 ) -> tuple[int, dict]:
@@ -126,7 +124,7 @@ def run_smoke(
             response.incomplete_details.model_dump() if getattr(response, "incomplete_details", None) else None
         ),
         usage=usage,
-        cost_usd=cost_usd(role.model, usage, config_path),
+        cost_usd=role.cost_usd(usage),
         output_chars=len(output),
         output_text=output,
     )
@@ -169,7 +167,7 @@ def main(argv=None) -> int:
         timeout=REQUEST_TIMEOUT_SECONDS,
         max_retries=0,
     )
-    code, report = run_smoke(client, role, args.config, args.save_fixture, secret=api_key)
+    code, report = run_smoke(client, role, args.save_fixture, secret=api_key)
     print(json.dumps(report, ensure_ascii=False))
     return code
 

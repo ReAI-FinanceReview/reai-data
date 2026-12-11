@@ -36,9 +36,6 @@ PRICE_UNIT_TOKENS = 1_000_000
 # llm.prices.<모델> 의 키. 모르는 키는 비용 계산에서 빠지므로 받지 않는다.
 PRICE_KEYS = ("input", "cached_input", "output")
 
-# 호출 로그 result_payload.usage 의 키
-USAGE_KEYS = ("input_tokens", "output_tokens", "reasoning_tokens", "cached_tokens")
-
 # 미세 조정 모델 id 의 접두어 (ft:<기반 모델>:<조직>::<id>)
 FINE_TUNE_PREFIX = "ft:"
 

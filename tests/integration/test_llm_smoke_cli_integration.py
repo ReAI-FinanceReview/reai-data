@@ -50,7 +50,7 @@ def test_summary_smoke_reports_and_saves_the_raw_body(cli, client, openai_api_se
     role = load_role("summary", CONFIG_PATH)
     fixture = tmp_path / "summary.json"
 
-    code, report = cli.run_smoke(client, role, CONFIG_PATH, fixture, secret=DUMMY_KEY)
+    code, report = cli.run_smoke(client, role, fixture, secret=DUMMY_KEY)
 
     assert code == cli.EXIT_OK
     request = openai_api_server.requests[0]
@@ -84,7 +84,7 @@ def test_dept_assign_smoke_sends_structured_output_and_saves_nothing(
         json.dumps({"org_id": "1", "reason": "로그인 장애", "confidence": 0.7}, ensure_ascii=False),
     ))
 
-    code, report = cli.run_smoke(client, role, CONFIG_PATH, None, secret=DUMMY_KEY)
+    code, report = cli.run_smoke(client, role, None, secret=DUMMY_KEY)
 
     assert code == cli.EXIT_OK
     request = openai_api_server.requests[0]
@@ -101,7 +101,7 @@ def test_body_holding_the_key_is_not_saved(cli, client, openai_api_server, tmp_p
     fixture = tmp_path / "summary.json"
 
     code, report = cli.run_smoke(
-        client, load_role("summary", CONFIG_PATH), CONFIG_PATH, fixture, secret=DUMMY_KEY
+        client, load_role("summary", CONFIG_PATH), fixture, secret=DUMMY_KEY
     )
 
     assert code == cli.EXIT_FAILED
@@ -118,7 +118,7 @@ def test_empty_output_fails_and_saves_nothing(cli, client, openai_api_server, tm
     fixture = tmp_path / "summary.json"
 
     code, report = cli.run_smoke(
-        client, load_role("summary", CONFIG_PATH), CONFIG_PATH, fixture, secret=DUMMY_KEY
+        client, load_role("summary", CONFIG_PATH), fixture, secret=DUMMY_KEY
     )
 
     assert code == cli.EXIT_FAILED
@@ -131,7 +131,7 @@ def test_rejected_parameter_is_reported_once(cli, client, openai_api_server):
     """If the API rejects reasoning effort 'none', the user sees the status and message (one call)."""
     openai_api_server.push(400, openai_api_server.error_body("Unsupported value: 'reasoning.effort'"))
 
-    code, report = cli.run_smoke(client, load_role("summary", CONFIG_PATH), CONFIG_PATH)
+    code, report = cli.run_smoke(client, load_role("summary", CONFIG_PATH))
 
     assert code == cli.EXIT_FAILED
     assert report["status_code"] == 400
