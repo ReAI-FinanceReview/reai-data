@@ -408,3 +408,290 @@ def test_duplicate_filter_matches_a_loaded_review_id_written_in_another_uuid_spe
         with test_db_engine.begin() as conn:
             conn.execute(text('DELETE FROM review_master_index WHERE app_id = :app_id'), {'app_id': app_id})
             conn.execute(text('DELETE FROM apps WHERE app_id = :app_id'), {'app_id': app_id})
+
+
+# ========================================
+# Silver 두 갈래 텍스트 (재설계 S1, 리비전 20261215_0004)
+# ========================================
+
+def _seed_app_and_reviews(test_db_engine, app_id, platform_app_id, reviews, review_created_at):
+    """Commit an apps row and RAW review_master_index rows for (review_id, platform_review_id)."""
+    from uuid import UUID
+
+    from sqlalchemy.orm import Session
+
+    from src.models.apps import App
+    from src.models.enums import PlatformType
+    from src.models.review_master_index import ReviewMasterIndex
+
+    with Session(test_db_engine) as session:
+        session.add(App(app_id=app_id, platform_app_id=platform_app_id, platform_type=PlatformType.APPSTORE,
+                        name=platform_app_id))
+        session.flush()
+        session.add_all([
+            ReviewMasterIndex(review_id=UUID(review_id), app_id=app_id, platform_review_id=platform_review_id,
+                              platform_type=PlatformType.APPSTORE, processing_status=ProcessingStatusType.RAW,
+                              review_created_at=review_created_at, retry_count=0)
+            for review_id, platform_review_id in reviews
+        ])
+        session.commit()
+
+
+def _put_bronze(storage, target_date, rows):
+    from datetime import datetime, timezone
+
+    from src.schemas.parquet.app_review import AppReviewSchema
+
+    records = []
+    for app_id, review_id, platform_review_id, review_text in rows:
+        record = AppReviewSchema(
+            review_id=review_id, app_id=str(app_id), platform_type='APPSTORE',
+            platform_review_id=platform_review_id, review_text='placeholder', rating=1,
+            reviewed_at=datetime(target_date.year, target_date.month, target_date.day, tzinfo=timezone.utc),
+        ).model_dump()
+        # The schema (and the crawlers) refuse empty text; the cleanse still has to handle it.
+        record['review_text'] = review_text
+        records.append(record)
+    key = (f'bronze/app_reviews/year={target_date.year}/month={target_date.month:02d}/'
+           f'day={target_date.day:02d}/appstore_0.parquet')
+    storage.put_parquet(key, pa.Table.from_pylist(records))
+    return key
+
+
+def _delete_seeded(test_db_engine, app_ids):
+    from sqlalchemy import text
+
+    with test_db_engine.begin() as conn:
+        # reviews_preprocessed goes with its review (ON DELETE CASCADE, revision 20261215_0004)
+        conn.execute(text('DELETE FROM review_master_index WHERE app_id = ANY(:ids)'), {'ids': app_ids})
+        conn.execute(text('DELETE FROM apps WHERE app_id = ANY(:ids)'), {'ids': app_ids})
+
+
+@pytest.mark.requires_db
+def test_pipeline_writes_refined_and_silver_texts_and_skips_empty_reviews(
+    tmp_synonyms, tmp_profanity, oci_dev_storage, test_db_engine, test_db_schema, test_db_url, monkeypatch
+):
+    """refined_text stays v1's clean(); the Silver texts come from the S1 builders; DB and Parquet agree.
+
+    An empty or whitespace-only review becomes SKIPPED / skip:empty with a '' Silver row, and the
+    v1 Gold selection (CLEANED, or FAILED with retry_count < 3) does not pick it. A Silver row of an
+    older silver_version is rewritten by the UPSERT.
+    """
+    from datetime import datetime, timezone
+
+    from sqlalchemy import text
+
+    from src.gold.orchestrator import GoldOrchestrator
+    from src.processing.cleanse import (
+        SILVER_VERSION,
+        ReviewCleaner,
+        build_display_text,
+        build_model_input_text,
+    )
+    from src.utils.db_connector import DatabaseConnector
+    from src.utils.oci_storage_client import OCIStorageClient
+
+    monkeypatch.setenv('DATABASE_URL', test_db_url)
+    target_date = date(2026, 3, 11)
+    app_id = uuid7()
+    texts = {
+        'silver-normal': '1~2번 기다려도 로그인(인증) 안 됨 ㅋㅋㅋㅋ 010-1234-5678 욕설1 😡',
+        'silver-rebuilt': '23:55분에 이체했는데 user@example.com 으로 답 주세요',
+        'silver-empty': '',
+        'silver-blank': ' \t\n ',
+    }
+    ids = {platform_review_id: str(uuid7()) for platform_review_id in texts}
+    _seed_app_and_reviews(
+        test_db_engine, app_id, 'silver-app', [(ids[pid], pid) for pid in texts],
+        datetime(2026, 3, 11, 12, tzinfo=timezone.utc),
+    )
+    with test_db_engine.begin() as conn:  # built by an older builder version
+        conn.execute(
+            text("INSERT INTO reviews_preprocessed (review_id, platform_review_id, refined_text, "
+                 "model_input_text, display_text, silver_version) VALUES (:id, 'silver-rebuilt', 'old', "
+                 "'old', 'old', 'old-version')"),
+            {'id': ids['silver-rebuilt']},
+        )
+    storage = OCIStorageClient()
+    bronze_key = _put_bronze(storage, target_date, [(app_id, ids[pid], pid, body) for pid, body in texts.items()])
+    try:
+        pipeline = ReviewCleaningPipeline(
+            storage=storage, db_connector=DatabaseConnector(),
+            synonyms_path=tmp_synonyms, profanity_path=tmp_profanity,
+        )
+        pipeline.require_schema()
+        result = pipeline.run(target_date=target_date)
+
+        assert (result['processed'], result['skipped']) == (2, 2)
+        cleaner = ReviewCleaner(synonyms_path=tmp_synonyms, profanity_path=tmp_profanity)
+        expected = {}
+        for pid, body in texts.items():
+            model_input_text = build_model_input_text(body)
+            expected[pid] = {
+                'review_id': ids[pid],
+                'refined_text': cleaner.clean(body) if body.strip() else None,
+                'model_input_text': model_input_text,
+                'display_text': build_display_text(model_input_text, tmp_profanity),
+                'silver_version': SILVER_VERSION,
+                'source_type': 'APP_REVIEW',
+            }
+        assert expected['silver-normal']['model_input_text'] == (
+            '1~2번 기다려도 로그인(인증) 안 됨 ㅋㅋㅋㅋ [TEL] 욕설1 😡'
+        )
+        assert expected['silver-normal']['display_text'].endswith('[TEL] [SLANG] 😡')
+        assert expected['silver-empty']['model_input_text'] == expected['silver-blank']['display_text'] == ''
+
+        with test_db_engine.connect() as conn:
+            stored = {
+                row.platform_review_id: {
+                    'review_id': row.review_id, 'refined_text': row.refined_text,
+                    'model_input_text': row.model_input_text, 'display_text': row.display_text,
+                    'silver_version': row.silver_version, 'source_type': row.source_type,
+                }
+                for row in conn.execute(
+                    text("SELECT platform_review_id, review_id::text, refined_text, model_input_text, "
+                         "display_text, silver_version, source_type FROM reviews_preprocessed "
+                         "WHERE platform_review_id = ANY(:pids)"),
+                    {'pids': list(texts)},
+                )
+            }
+            statuses = {
+                row.platform_review_id: (row.processing_status, row.error_message, row.retry_count)
+                for row in conn.execute(
+                    text("SELECT platform_review_id, processing_status::text, error_message, retry_count "
+                         "FROM review_master_index WHERE app_id = :app_id"),
+                    {'app_id': app_id},
+                )
+            }
+        assert stored == expected
+
+        [silver_key] = set(oci_dev_storage.keys()) - {bronze_key}
+        assert silver_key == f'silver/reviews/app_id={app_id}/dt={target_date.isoformat()}/refined.parquet'
+        parquet_rows = {row.pop('platform_review_id'): row for row in storage.get_parquet(silver_key).to_pylist()}
+        assert parquet_rows == expected
+
+        assert statuses == {
+            'silver-normal': ('CLEANED', None, 0),
+            'silver-rebuilt': ('CLEANED', None, 0),
+            'silver-empty': ('SKIPPED', 'skip:empty', 0),
+            'silver-blank': ('SKIPPED', 'skip:empty', 0),
+        }
+        with DatabaseConnector().get_session() as session:
+            selected = GoldOrchestrator.__new__(GoldOrchestrator)._fetch_pending_ids(
+                session, None, target_date=target_date
+            )
+        assert {str(review_id) for review_id in selected} & set(ids.values()) == {
+            ids['silver-normal'], ids['silver-rebuilt']
+        }
+    finally:
+        _delete_seeded(test_db_engine, [app_id])
+
+
+@pytest.mark.requires_db
+def test_require_schema_stops_a_database_below_revision_0004(tmp_path, test_db_session):
+    """Simulated inside the test's rolled-back transaction: alembic_version says 0003."""
+    from sqlalchemy import text
+
+    from src.utils.schema_guard import SchemaRevisionError
+
+    pipeline = _make_pipeline_for_update_db_status(tmp_path, test_db_session)
+    pipeline.require_schema()  # at head
+
+    test_db_session.execute(text("UPDATE alembic_version SET version_num = '20261125_0003'"))
+    with pytest.raises(SchemaRevisionError) as exc_info:
+        pipeline.require_schema()
+
+    assert 'alembic upgrade head' in str(exc_info.value)
+    assert '20261215_0004' in str(exc_info.value)
+    assert 'docs/silver-dual-text-runbook.md' in str(exc_info.value)
+
+
+@pytest.mark.requires_db
+def test_cleanse_step_refuses_an_unmigrated_database_before_writing(
+    oci_dev_storage, test_db_engine, test_db_schema, test_db_url, monkeypatch
+):
+    """run_cleanse (the DAG/CLI cleanse step) checks the revision before reading or writing anything.
+
+    The step's own connection reads a separate schema whose alembic_version says 0003 (search_path),
+    so the shared test schema is never changed.
+    """
+    from sqlalchemy import make_url, text
+
+    from src.pipeline.steps import run_cleanse
+
+    probe_schema = f'cleanse_guard_{uuid7().hex}'
+    with test_db_engine.begin() as conn:
+        conn.execute(text(f'CREATE SCHEMA {probe_schema}'))
+        conn.execute(text(f'CREATE TABLE {probe_schema}.alembic_version (version_num VARCHAR(32) PRIMARY KEY)'))
+        conn.execute(text(f"INSERT INTO {probe_schema}.alembic_version VALUES ('20261125_0003')"))
+    url = make_url(test_db_url).update_query_dict({'options': f'-c search_path={probe_schema}'})
+    monkeypatch.setenv('DATABASE_URL', url.render_as_string(hide_password=False))
+    try:
+        result = run_cleanse(target_date='2026-03-11')
+
+        assert result.status == 'failed'
+        assert 'alembic upgrade head' in result.message
+        assert 'database is at revision 20261125_0003' in result.message
+        assert oci_dev_storage.keys() == []
+    finally:
+        with test_db_engine.begin() as conn:
+            conn.execute(text(f'DROP SCHEMA {probe_schema} CASCADE'))
+
+
+@pytest.mark.requires_db
+def test_pipeline_fails_an_app_group_holding_a_bronze_row_missing_from_the_master_index(
+    tmp_synonyms, tmp_profanity, oci_dev_storage, test_db_engine, test_db_schema, test_db_url, monkeypatch
+):
+    """A Bronze row whose review_id is not in review_master_index fails its app group, naming the row.
+
+    Since revision 20261215_0004 reviews_preprocessed.review_id references review_master_index, so
+    such a row (a loader bug) can no longer be written. Nothing of that app is written (no Silver
+    object, no reviews_preprocessed row, statuses stay RAW); an app group written before it stays.
+    """
+    from datetime import datetime, timezone
+
+    from sqlalchemy import text
+
+    from src.utils.db_connector import DatabaseConnector
+    from src.utils.oci_storage_client import OCIStorageClient
+
+    monkeypatch.setenv('DATABASE_URL', test_db_url)
+    target_date = date(2026, 3, 12)
+    ok_app, failing_app = uuid7(), uuid7()
+    ok_review, loaded, orphan = str(uuid7()), str(uuid7()), str(uuid7())
+    created_at = datetime(2026, 3, 12, 12, tzinfo=timezone.utc)
+    _seed_app_and_reviews(test_db_engine, ok_app, 'orphan-ok-app', [(ok_review, 'orphan-ok')], created_at)
+    _seed_app_and_reviews(test_db_engine, failing_app, 'orphan-app', [(loaded, 'orphan-loaded')], created_at)
+    storage = OCIStorageClient()
+    bronze_key = _put_bronze(storage, target_date, [
+        (ok_app, ok_review, 'orphan-ok', '잘 되네요'),
+        (failing_app, loaded, 'orphan-loaded', '로그인 오류'),
+        (failing_app, orphan, 'orphan-unloaded', '이체 오류'),
+    ])
+    try:
+        pipeline = ReviewCleaningPipeline(
+            storage=storage, db_connector=DatabaseConnector(),
+            synonyms_path=tmp_synonyms, profanity_path=tmp_profanity,
+        )
+        with pytest.raises(LookupError) as exc_info:
+            pipeline.run(target_date=target_date)
+
+        message = str(exc_info.value)
+        assert f'platform_review_id=orphan-unloaded review_id={orphan}' in message
+        assert f'app_id={failing_app}' in message
+        assert loaded not in message and 'orphan-loaded' not in message
+        keys = set(oci_dev_storage.keys()) - {bronze_key}
+        assert keys == {f'silver/reviews/app_id={ok_app}/dt={target_date.isoformat()}/refined.parquet'}
+        with test_db_engine.connect() as conn:
+            written = set(conn.execute(
+                text("SELECT platform_review_id FROM reviews_preprocessed WHERE platform_review_id LIKE 'orphan-%'")
+            ).scalars())
+            statuses = dict(conn.execute(
+                text("SELECT platform_review_id, processing_status::text FROM review_master_index "
+                     "WHERE app_id = ANY(:ids)"),
+                {'ids': [ok_app, failing_app]},
+            ).all())
+        assert written == {'orphan-ok'}
+        assert statuses == {'orphan-ok': 'CLEANED', 'orphan-loaded': 'RAW'}
+    finally:
+        _delete_seeded(test_db_engine, [ok_app, failing_app])

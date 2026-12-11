@@ -79,6 +79,10 @@ nothing to analyze: retrying them returns the same result every time (issue #94)
 - no aspects and no action analysis are written, so the row never reaches the marts,
   same as `FAILED`
 
+The cleanse step records `skip:empty` too, for a Bronze review whose text is
+empty or whitespace only (see Cleanse Failure Handling); such a review never
+reaches Gold.
+
 `SKIPPED` rows are therefore neither dead letters nor unresolved work:
 `fetch_review_dead_letters()` ignores them, and `post_aggregate_validate`'s
 `review_state` check reports them as `skipped_count` without failing.
@@ -186,8 +190,27 @@ substitute the reason being re-opened.
 
 ## Cleanse Failure Handling
 
-The Bronze-to-Silver cleanse pipeline treats empty review text as `skipped`.
-That is not a failure.
+The Bronze-to-Silver cleanse pipeline marks a review whose text is empty or
+whitespace only as `SKIPPED` with `error_message = "skip:empty"` (the
+`src/gold/skip.py` convention) and leaves `retry_count` unchanged. That is not a
+failure. Its Silver row is still written, with `model_input_text = ''`,
+`display_text = ''`, `silver_version` set and `refined_text` NULL, so the review
+has a Silver row like every other one. Before the Silver redesign (S1) such a
+review stayed `RAW`. Like the `CLEANED` promotion, the change applies only to
+`RAW` rows and to `FAILED` rows whose `error_message` starts with
+`Cleanse failed:`.
+
+Before it writes anything, the cleanse step (`run_cleanse` and
+`scripts/cleanse_reviews.py`) checks that the database is at Alembic revision
+`20261215_0004` or later; otherwise it stops with an error naming
+`alembic upgrade head` (runbook: `docs/silver-dual-text-runbook.md`).
+
+A Bronze row whose `review_id` is not in `review_master_index` fails its app
+group before any of that app's rows are written, with an error that names the
+row's `platform_review_id` and `review_id`. Since revision `20261215_0004`,
+`reviews_preprocessed.review_id` references `review_master_index`, and such a
+row means the loader went wrong, so it is not dropped silently. App groups
+written before it stay written.
 
 If cleansing a specific review row raises an exception, the pipeline records the
 failure in `review_master_index` and continues with the remaining rows:

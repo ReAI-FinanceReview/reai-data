@@ -116,6 +116,7 @@ def run_cleanse(target_date: str | None = None, config_path: str | None = None) 
             synonyms_path=SYNONYMS_PATH,
             profanity_path=PROFANITY_PATH,
         )
+        pipeline.require_schema()  # 마이그레이션 전 DB 면 쓰기 전에 `alembic upgrade head` 를 말하며 멈춘다
         pipeline.run(target_date=parsed_date)
 
     return _handle_step("cleanse", _run)

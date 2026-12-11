@@ -18,6 +18,7 @@ import emoji
 from flashtext import KeywordProcessor
 import pyarrow as pa
 
+from src.gold.skip import SKIP_EMPTY, AnalysisSkipped
 from src.utils.logger import get_logger
 from src.utils.oci_storage_client import OCIStorageClient
 
@@ -313,6 +314,16 @@ def write_silver_parquet(
 # ReviewCleaningPipeline
 # =========================================================
 
+# cleanse 가 쓰는 Silver 열(model_input_text, display_text, silver_version, source_type)과
+# reviews_preprocessed 의 키를 만든 리비전. 쓰기 전에 require_schema() 가 확인한다.
+SILVER_SCHEMA_REVISION = '20261215_0004'
+SILVER_RUNBOOK = 'docs/silver-dual-text-runbook.md'
+# 빈 리뷰(공백뿐 포함)는 재시도해도 같으므로 종결 상태 SKIPPED 로 남긴다 (src/gold/skip.py 규약).
+SKIP_EMPTY_MESSAGE = AnalysisSkipped(SKIP_EMPTY).error_message
+# 고아 행 오류 메시지에 이름을 적을 최대 행 수
+_ORPHANS_NAMED = 20
+
+
 def _parse_review_id(value: Any) -> UUID | None:
     """Bronze 행의 review_id 를 UUID 값으로 읽는다. 비었거나 UUID 가 아니면 None 이다."""
     if not value:
@@ -342,18 +353,40 @@ class ReviewCleaningPipeline:
     ):
         self.storage = storage
         self.db = db_connector
+        self.profanity_path = profanity_path
         self.cleaner = ReviewCleaner(
             synonyms_path=synonyms_path,
             profanity_path=profanity_path,
         )
 
+    def require_schema(self) -> None:
+        """DB 가 Silver 열을 만든 리비전(SILVER_SCHEMA_REVISION) 이후인지 확인한다.
+
+        cleanse 단계(src/pipeline/steps.py 의 run_cleanse, scripts/cleanse_reviews.py)가 run() 전에
+        부른다. 마이그레이션 전 DB 면 쓰기 전에 `alembic upgrade head` 를 말하는 오류로 멈춘다.
+        """
+        from src.utils.schema_guard import require_revision
+
+        session = self.db.get_session()
+        try:
+            require_revision(session, SILVER_SCHEMA_REVISION, runbook=SILVER_RUNBOOK)
+        finally:
+            session.close()
+
     def run(self, target_date: DateType) -> Dict[str, Any]:
         """지정 날짜의 Bronze 데이터를 정제하여 Silver에 저장한다.
 
+        리뷰마다 v1 의 refined_text 와 Silver 두 갈래 텍스트(model_input_text, display_text)를
+        함께 쓴다. 텍스트가 비었거나 공백뿐인 리뷰는 '' 텍스트의 Silver 행을 쓰고 SKIPPED
+        (skip:empty) 로 남긴다. review_master_index 에 없는 review_id 가 있으면 그 앱 묶음은
+        쓰기 전에 실패한다.
+
         Returns:
             dict: {'processed': int, 'skipped': int, 'duplicates_dropped': int,
-                   'elapsed_sec': float}
+                   'elapsed_sec': float} — skipped 는 SKIPPED 로 남긴 빈 리뷰 수
         """
+        from src.models.review_preprocessed import SOURCE_TYPE_APP_REVIEW
+
         start = time.time()
         logger.info(f"[CleansePipeline] Start: target_date={target_date}")
 
@@ -365,16 +398,19 @@ class ReviewCleaningPipeline:
         skipped = 0
         groups: Dict[str, List[Dict]] = defaultdict(list)
         review_ids_by_app: Dict[str, List[str]] = defaultdict(list)
+        empty_review_ids_by_app: Dict[str, List[str]] = defaultdict(list)
 
         for row in bronze_rows:
             text = row.get('review_text') or ''
-            if not text.strip():
-                skipped += 1
-                continue
+            is_empty = not text.strip()
             review_id = row.get('review_id')
             try:
                 review_id = row['review_id']
-                cleaned = self.cleaner.clean(text)
+                model_input_text = build_model_input_text(text)
+                display_text = build_display_text(model_input_text, self.profanity_path)
+                # v1 은 빈 리뷰를 정제하지 않는다. refined_text 는 빈 문자열 대신 None 이다
+                # (src/schemas/parquet/review_preprocessed.py 규칙).
+                cleaned = None if is_empty else self.cleaner.clean(text)
                 app_id = row['app_id']
                 platform_review_id = row['platform_review_id']
             except Exception as exc:
@@ -396,14 +432,27 @@ class ReviewCleaningPipeline:
                 'review_id': review_id,
                 'platform_review_id': platform_review_id,
                 'refined_text': cleaned,
+                'model_input_text': model_input_text,
+                'display_text': display_text,
+                'silver_version': SILVER_VERSION,
+                'source_type': SOURCE_TYPE_APP_REVIEW,
             })
-            review_ids_by_app[app_id].append(review_id)
-            processed += 1
+            if is_empty:
+                empty_review_ids_by_app[app_id].append(review_id)
+                skipped += 1
+            else:
+                review_ids_by_app[app_id].append(review_id)
+                processed += 1
 
         for app_id, records in groups.items():
+            self._raise_for_rows_missing_from_master_index(app_id, records)
             write_silver_parquet(self.storage, app_id, target_date, records)
             logger.info(f"  Wrote {len(records)} rows → Silver (app_id={app_id})")
-            self._update_db_status(review_ids_by_app[app_id], preprocessed_records=records)
+            self._update_db_status(
+                review_ids_by_app[app_id],
+                preprocessed_records=records,
+                skipped_review_ids=empty_review_ids_by_app[app_id],
+            )
 
         elapsed = round(time.time() - start, 2)
         logger.info(
@@ -481,6 +530,51 @@ class ReviewCleaningPipeline:
         )
         return kept_rows, dropped
 
+    def _raise_for_rows_missing_from_master_index(
+        self,
+        app_id: str,
+        records: List[Dict[str, Any]],
+    ) -> None:
+        """review_master_index 에 없는 review_id 의 Bronze 행이 있으면 그 행들을 밝혀 실패한다.
+
+        reviews_preprocessed.review_id 는 review_master_index 를 참조한다(리비전 20261215_0004).
+        그런 고아 행은 적재기 버그의 신호이므로 조용히 버리지 않는다. FK 오류는 어느 행인지
+        말하지 않으므로, Silver Parquet 와 DB 에 쓰기 전에 없는 id 를 직접 묻고
+        platform_review_id 와 review_id 를 오류에 적는다. 같은 앱의 다른 행도 쓰지 않는다.
+        """
+        from sqlalchemy import text as sql_text
+
+        review_ids = [str(UUID(str(record['review_id']))) for record in records]
+        session = self.db.get_session()
+        try:
+            missing = {
+                str(review_id)
+                for (review_id,) in session.execute(
+                    sql_text(
+                        "SELECT b.review_id FROM unnest(CAST(:review_ids AS uuid[])) AS b(review_id) "
+                        "WHERE NOT EXISTS (SELECT 1 FROM review_master_index m "
+                        "WHERE m.review_id = b.review_id)"
+                    ),
+                    {'review_ids': review_ids},
+                )
+            }
+        finally:
+            session.close()
+        if not missing:
+            return
+        orphans = [
+            record for record, review_id in zip(records, review_ids) if review_id in missing
+        ]
+        named = ', '.join(
+            f"platform_review_id={record['platform_review_id']} review_id={record['review_id']}"
+            for record in orphans[:_ORPHANS_NAMED]
+        )
+        more = f" and {len(orphans) - _ORPHANS_NAMED} more" if len(orphans) > _ORPHANS_NAMED else ''
+        raise LookupError(
+            f"{len(orphans)} Bronze rows of app_id={app_id} have a review_id that is not in "
+            f"review_master_index, so reviews_preprocessed cannot reference it: {named}{more}"
+        )
+
     def _mark_review_failed(self, review_id: str, error_message: str) -> None:
         """Record a row-level cleanse failure in ReviewMasterIndex.
 
@@ -539,23 +633,35 @@ class ReviewCleaningPipeline:
         self,
         review_ids: List[str],
         preprocessed_records: List[Dict[str, Any]] | None = None,
+        skipped_review_ids: List[str] | None = None,
     ) -> None:
         """reviews_preprocessed 적재 후 ReviewMasterIndex를 CLEANED로 업데이트한다.
 
         정상 RAW row와 이전 cleanse 단계에서 실패했던 row만 성공 처리한다.
         다른 단계의 FAILED row는 이 단계의 성공으로 복구하지 않는다.
+        skipped_review_ids(빈 리뷰)는 같은 조건에서 CLEANED 대신 SKIPPED(skip:empty)로 둔다.
+        UPSERT 는 refined_text 와 Silver 열을 함께 덮어쓴다. Silver 키가 없는 레코드는
+        세 열이 NULL(아직 안 만듦)로 들어간다.
         """
         from sqlalchemy import func
         from sqlalchemy.dialects.postgresql import insert
         from sqlalchemy import and_, or_
         from src.models.review_master_index import ReviewMasterIndex
-        from src.models.review_preprocessed import ReviewPreprocessed
+        from src.models.review_preprocessed import SOURCE_TYPE_APP_REVIEW, ReviewPreprocessed
         from src.models.enums import ProcessingStatusType
 
-        if not review_ids:
+        if not review_ids and not skipped_review_ids:
             return
 
         parsed_review_ids = [UUID(str(review_id)) for review_id in review_ids]
+        parsed_skipped_review_ids = [UUID(str(review_id)) for review_id in skipped_review_ids or []]
+        cleanse_pending = or_(
+            ReviewMasterIndex.processing_status == ProcessingStatusType.RAW,
+            and_(
+                ReviewMasterIndex.processing_status == ProcessingStatusType.FAILED,
+                ReviewMasterIndex.error_message.like("Cleanse failed:%"),
+            ),
+        )
 
         session = self.db.get_session()
         try:
@@ -565,6 +671,10 @@ class ReviewCleaningPipeline:
                         "review_id": UUID(str(record["review_id"])),
                         "platform_review_id": record["platform_review_id"],
                         "refined_text": record["refined_text"],
+                        "model_input_text": record.get("model_input_text"),
+                        "display_text": record.get("display_text"),
+                        "silver_version": record.get("silver_version"),
+                        "source_type": record.get("source_type", SOURCE_TYPE_APP_REVIEW),
                     }
                     for record in preprocessed_records
                 ]
@@ -615,29 +725,44 @@ class ReviewCleaningPipeline:
                         index_elements=[ReviewPreprocessed.platform_review_id],
                         set_={
                             "refined_text": stmt.excluded.refined_text,
+                            "model_input_text": stmt.excluded.model_input_text,
+                            "display_text": stmt.excluded.display_text,
+                            "silver_version": stmt.excluded.silver_version,
+                            "source_type": stmt.excluded.source_type,
                             "updated_at": func.now(),
                         },
                     )
                 )
 
-            session.query(ReviewMasterIndex).filter(
-                ReviewMasterIndex.review_id.in_(parsed_review_ids),
-                or_(
-                    ReviewMasterIndex.processing_status == ProcessingStatusType.RAW,
-                    and_(
-                        ReviewMasterIndex.processing_status == ProcessingStatusType.FAILED,
-                        ReviewMasterIndex.error_message.like("Cleanse failed:%"),
-                    ),
-                ),
-            ).update(
-                {
-                    'processing_status': ProcessingStatusType.CLEANED,
-                    'error_message': None,
-                },
-                synchronize_session=False,
-            )
+            if parsed_review_ids:
+                session.query(ReviewMasterIndex).filter(
+                    ReviewMasterIndex.review_id.in_(parsed_review_ids),
+                    cleanse_pending,
+                ).update(
+                    {
+                        'processing_status': ProcessingStatusType.CLEANED,
+                        'error_message': None,
+                    },
+                    synchronize_session=False,
+                )
+            if parsed_skipped_review_ids:
+                session.query(ReviewMasterIndex).filter(
+                    ReviewMasterIndex.review_id.in_(parsed_skipped_review_ids),
+                    cleanse_pending,
+                ).update(
+                    {
+                        'processing_status': ProcessingStatusType.SKIPPED,
+                        'error_message': SKIP_EMPTY_MESSAGE,
+                    },
+                    synchronize_session=False,
+                )
             session.commit()
             logger.info(f"  Updated {len(parsed_review_ids)} records to CLEANED")
+            if parsed_skipped_review_ids:
+                logger.info(
+                    f"  Updated {len(parsed_skipped_review_ids)} empty records to SKIPPED "
+                    f"({SKIP_EMPTY_MESSAGE})"
+                )
         except Exception:
             session.rollback()
             logger.exception("DB status update failed")
