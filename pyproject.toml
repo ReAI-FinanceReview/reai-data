@@ -8,6 +8,7 @@ dependencies = [
     "alembic>=1.18.4",
     "emoji>=2.15.0",
     "flashtext>=2.7",
+    "kiwipiepy>=0.25.1",
     "konlpy>=0.6.0",
     "oci>=2.194.0",
     "openai>=2.29.0",
