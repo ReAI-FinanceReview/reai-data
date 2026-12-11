@@ -61,6 +61,39 @@ def test_refuses_without_the_live_switch(cli, closed_api, monkeypatch, tmp_path,
     assert not fixture.exists()
 
 
+def test_refuses_the_live_switch_from_the_checkouts_env(cli, closed_api, monkeypatch, tmp_path, capsys):
+    """Importing src.gold.action_analyzer loads the checkout's .env, so a REAI_LIVE_LLM written there
+    is already in os.environ when main() runs. The switch is per run, from the shell: refuse it."""
+    dotenv = tmp_path / ".env"
+    dotenv.write_text("export REAI_LIVE_LLM=1\n", encoding="utf-8")
+    monkeypatch.setattr(cli, "DOTENV_PATH", dotenv)
+    monkeypatch.setenv(cli.LIVE_ENV, "1")  # what load_dotenv left behind
+    fixture = tmp_path / "fixture.json"
+
+    code = cli.main(["--role", "summary", "--save-fixture", str(fixture)])
+
+    assert code == cli.EXIT_USAGE
+    captured = capsys.readouterr()
+    assert ".env" in captured.err and cli.LIVE_ENV in captured.err
+    assert "nothing was sent" in captured.err
+    assert captured.out == ""
+    assert not fixture.exists()
+
+
+def test_live_switch_from_the_shell_passes_the_gate(cli, closed_api, monkeypatch, tmp_path, capsys):
+    """With the switch only in the shell the gate opens; the call then fails on the closed port (exit 1),
+    which shows it was attempted and not refused."""
+    dotenv = tmp_path / ".env"
+    dotenv.write_text("OTHER=x\n", encoding="utf-8")
+    monkeypatch.setattr(cli, "DOTENV_PATH", dotenv)
+    monkeypatch.setenv(cli.LIVE_ENV, "1")
+
+    code = cli.main(["--role", "summary"])
+
+    assert code == cli.EXIT_FAILED
+    assert "refused" not in capsys.readouterr().err
+
+
 def test_role_is_required(cli):
     with pytest.raises(SystemExit) as excinfo:
         cli.build_arg_parser().parse_args([])

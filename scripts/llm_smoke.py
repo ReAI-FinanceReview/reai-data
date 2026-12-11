@@ -3,7 +3,9 @@
 
 ``llm.roles.<role>`` 설정 그대로 실제 OpenAI Responses API 에 합성 한국어 문장 하나를 보내고(리뷰 본문은
 쓰지 않는다), 돌아온 모델, 토큰 사용량, cost_usd, 지연 시간, 출력 길이를 JSON 한 줄로 출력한다.
-``REAI_LIVE_LLM=1`` 이 아니면 아무것도 보내지 않는다. 재시도하지 않으므로 호출은 한 번이다.
+``REAI_LIVE_LLM=1`` 이 아니면 아무것도 보내지 않는다. 이 스위치는 실행할 때마다 셸에서 준다. 저장소 ``.env`` 에
+적혀 있으면 거부한다(``src.gold.action_analyzer`` 가 import 때 그 파일을 읽어 관문보다 먼저 환경에 넣기 때문이다).
+재시도하지 않으므로 호출은 한 번이다.
 ``--save-fixture`` 는 응답 본문(raw JSON)을 그대로 저장한다. 헤더는 저장하지 않고, 본문에 API 키가
 들어 있으면 저장하지 않는다. 키는 ``OPENAI_API_KEY`` 하나만 쓴다.
 
@@ -22,6 +24,7 @@ from typing import Optional
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 
+from dotenv import dotenv_values  # noqa: E402
 from openai import APIError, OpenAI  # noqa: E402
 
 from src.gold.action_analyzer import SUMMARY_INSTRUCTIONS  # noqa: E402
@@ -36,6 +39,9 @@ from src.gold.llm_roles import (  # noqa: E402
 
 LIVE_ENV = "REAI_LIVE_LLM"
 API_KEY_ENV = "OPENAI_API_KEY"
+# The import of src.gold.action_analyzer above loads this file into os.environ, so main() refuses a
+# LIVE_ENV that this file sets: the paid-call switch has to come from the shell, per run.
+DOTENV_PATH = ROOT / ".env"
 REQUEST_TIMEOUT_SECONDS = 60.0
 
 EXIT_OK = 0
@@ -46,7 +52,7 @@ EXIT_CODES_HELP = f"""\
 exit codes:
   {EXIT_OK}  호출이 성공했고 출력이 있다 (dept_assign 은 구조화 응답까지 읽혔다)
   {EXIT_FAILED}  호출이 실패했거나(HTTP 오류, 연결) 출력이 비었거나, 응답 본문에 키가 있어 픽스처를 저장하지 않았다
-  {EXIT_USAGE}  인자 오류, {LIVE_ENV}=1 아님, {API_KEY_ENV} 없음, 없는 역할이나 금지된 모델. 아무것도 보내지 않았다
+  {EXIT_USAGE}  인자 오류, {LIVE_ENV}=1 아님(저장소 .env 에 적힌 값 포함), {API_KEY_ENV} 없음, 없는 역할이나 금지된 모델. 아무것도 보내지 않았다
 """
 
 # 실제 리뷰가 아닌 합성 문장. 리뷰 본문은 이 스크립트를 거쳐 밖으로 나가지 않는다.
@@ -150,6 +156,10 @@ def main(argv=None) -> int:
     args = build_arg_parser().parse_args(argv)
     if os.environ.get(LIVE_ENV) != "1":
         print(f"refused: {LIVE_ENV}=1 is not set; this is a paid call, so nothing was sent", file=sys.stderr)
+        return EXIT_USAGE
+    if LIVE_ENV in dotenv_values(DOTENV_PATH):
+        print(f"refused: the checkout's .env sets {LIVE_ENV}; give it per run in the shell instead; "
+              "nothing was sent", file=sys.stderr)
         return EXIT_USAGE
     try:
         role = load_role(args.role, args.config)
