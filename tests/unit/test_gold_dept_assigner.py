@@ -52,6 +52,14 @@ CONFIG_PATH = str(ROOT / "config" / "crawler_config.yml")
 REVISION_PATH = ROOT / "alembic" / "versions" / "20260813_0002_reviews_assigned_review_id_unique.py"
 
 
+@pytest.fixture(autouse=True)
+def _no_model_override(monkeypatch):
+    """src.gold.action_analyzer loads the checkout's .env at import, so a DEPT_ASSIGN_MODEL there
+    would otherwise decide every load_role("dept_assign") in this module. Tests that need an
+    override set it themselves."""
+    monkeypatch.delenv("DEPT_ASSIGN_MODEL", raising=False)
+
+
 # ─────────────────────────────────────────────
 # Helpers
 # ─────────────────────────────────────────────

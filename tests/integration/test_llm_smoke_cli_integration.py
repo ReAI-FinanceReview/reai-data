@@ -24,6 +24,14 @@ DUMMY_KEY = "sk-test-dummy-not-a-key"
 SAMPLING_FIELDS = ("temperature", "top_p", "top_k")
 
 
+@pytest.fixture(autouse=True)
+def _no_model_override(monkeypatch):
+    """src.gold.action_analyzer loads the checkout's .env at import, so a DEPT_ASSIGN_MODEL there
+    would otherwise decide every load_role("dept_assign") in this module. Tests that need an
+    override set it themselves."""
+    monkeypatch.delenv("DEPT_ASSIGN_MODEL", raising=False)
+
+
 @pytest.fixture(scope="module")
 def cli():
     spec = importlib.util.spec_from_file_location("_llm_smoke_cli_integration", SCRIPT_PATH)
