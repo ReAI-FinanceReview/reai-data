@@ -6,6 +6,10 @@ This module validates that sql/schema_v4.sql creates the correct database schema
 - Tables (apps, review_master_index, etc.)
 - Constraints (PKs, FKs, unique constraints)
 - Indexes (performance-critical columns)
+- Revision 20261215_0004 (reviews_preprocessed Silver dual text): its columns and constraints, the
+  rows it rejects, upgrade -> downgrade -> upgrade, and an upgrade that fails on existing violating
+  rows and leaves them as they were. The up/down tests commit DDL to the shared test schema and
+  bring it back to head in ``finally``.
 
 All tests use a real PostgreSQL database (not SQLite).
 Schema is initialized once per session via conftest.test_db_schema.
@@ -14,8 +18,16 @@ This module holds the tests that need the test database or the test object store
 are in ``tests/unit/test_database_schema.py``.
 """
 
+from pathlib import Path
+
 import pytest
-from sqlalchemy import inspect, text
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import inspect, make_url, text
+from sqlalchemy.exc import IntegrityError
+from uuid6 import uuid7
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.mark.requires_db
@@ -365,6 +377,312 @@ def test_not_null_constraints(test_db_session):
         test_db_session.commit()
 
     test_db_session.rollback()
+
+
+# ========================================
+# H. REVISION 20261215_0004 (Silver dual text, S1)
+# ========================================
+
+REVISION_0003 = '20261125_0003'
+REVISION_0004 = '20261215_0004'
+SILVER_COLUMNS = {'model_input_text', 'display_text', 'silver_version', 'source_type'}
+REVISION_0004_CONSTRAINTS = {
+    'reviews_preprocessed_pkey',
+    'fk_review_master_index_to_reviews_preprocessed',
+    'ck_reviews_preprocessed_source_type',
+    'ck_reviews_preprocessed_silver_all_or_none',
+}
+
+
+def _insert_master_index_row(conn, review_id, platform_review_id='rp-0004-parent'):
+    """An apps row and a review_master_index row for review_id (the parent of the new FK)."""
+    app_id = uuid7()
+    conn.execute(
+        text(
+            "INSERT INTO apps (app_id, platform_app_id, platform_type, name) "
+            "VALUES (:app_id, :platform_app_id, 'APPSTORE', 'Revision 0004 App')"
+        ),
+        {'app_id': app_id, 'platform_app_id': f'rp-0004-{app_id}'},
+    )
+    conn.execute(
+        text(
+            "INSERT INTO review_master_index (review_id, app_id, platform_review_id, platform_type, "
+            "processing_status, retry_count, is_active, is_reply) "
+            "VALUES (:review_id, :app_id, :platform_review_id, 'APPSTORE', 'RAW', 0, TRUE, FALSE)"
+        ),
+        {'review_id': review_id, 'app_id': app_id, 'platform_review_id': platform_review_id},
+    )
+    return app_id
+
+
+def _insert_preprocessed(conn, review_id, platform_review_id, **columns):
+    names = ['review_id', 'platform_review_id', *columns]
+    conn.execute(
+        text(
+            f"INSERT INTO reviews_preprocessed ({', '.join(names)}) "
+            f"VALUES ({', '.join(':' + name for name in names)})"
+        ),
+        {'review_id': review_id, 'platform_review_id': platform_review_id, **columns},
+    )
+
+
+def _table_shape(engine):
+    """Columns (type, nullability, default, comment), constraints and indexes of the table."""
+    with engine.connect() as conn:
+        columns = {
+            row.column_name: (row.data_type, row.is_nullable, row.column_default, row.comment)
+            for row in conn.execute(text(
+                "SELECT column_name, data_type, is_nullable, column_default, "
+                "col_description('reviews_preprocessed'::regclass, ordinal_position) AS comment "
+                "FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = 'reviews_preprocessed'"
+            ))
+        }
+        constraints = {
+            row.conname: row.definition
+            for row in conn.execute(text(
+                "SELECT conname, pg_get_constraintdef(oid) AS definition FROM pg_constraint "
+                "WHERE conrelid = 'reviews_preprocessed'::regclass"
+            ))
+        }
+        indexes = {
+            row.indexname: row.indexdef
+            for row in conn.execute(text(
+                "SELECT indexname, indexdef FROM pg_indexes "
+                "WHERE schemaname = 'public' AND tablename = 'reviews_preprocessed'"
+            ))
+        }
+    return {'columns': columns, 'constraints': constraints, 'indexes': indexes}
+
+
+def _alembic_version(engine):
+    with engine.connect() as conn:
+        return conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+
+
+@pytest.fixture
+def alembic_config(test_db_schema, test_db_url):
+    """Alembic on the test database; any DDL lock wait fails after 30 s instead of hanging."""
+    config = Config(str(ROOT / 'alembic.ini'))
+    config.set_main_option('script_location', str(ROOT / 'alembic'))
+    url = make_url(test_db_url).update_query_dict({'options': '-c lock_timeout=30s'})
+    config.attributes['database_url'] = url.render_as_string(hide_password=False)
+    return config
+
+
+@pytest.mark.requires_db
+def test_revision_0004_columns_and_constraints(test_db_session):
+    inspector = inspect(test_db_session.bind)
+    columns = {column['name']: column for column in inspector.get_columns('reviews_preprocessed')}
+
+    assert SILVER_COLUMNS <= set(columns)
+    for name in ('model_input_text', 'display_text', 'silver_version'):
+        assert columns[name]['nullable'], name
+        assert str(columns[name]['type']) == 'TEXT', name
+    assert not columns['source_type']['nullable']
+    assert columns['source_type']['default'] == "'APP_REVIEW'::text"
+    # app_review_id is untouched by 0004 (still the baseline's nullable UUID)
+    assert columns['app_review_id']['nullable'] and str(columns['app_review_id']['type']) == 'UUID'
+
+    assert inspector.get_pk_constraint('reviews_preprocessed')['constrained_columns'] == ['review_id']
+    [foreign_key] = inspector.get_foreign_keys('reviews_preprocessed')
+    assert (
+        foreign_key['name'], foreign_key['constrained_columns'], foreign_key['referred_table'],
+        foreign_key['referred_columns'], foreign_key['options'].get('ondelete'),
+    ) == (
+        'fk_review_master_index_to_reviews_preprocessed', ['review_id'], 'review_master_index',
+        ['review_id'], 'CASCADE',
+    )
+    unique_columns = [
+        constraint['column_names'] for constraint in inspector.get_unique_constraints('reviews_preprocessed')
+    ]
+    assert ['platform_review_id'] in unique_columns
+    checks = {
+        constraint['name']: constraint['sqltext']
+        for constraint in inspector.get_check_constraints('reviews_preprocessed')
+    }
+    assert set(checks) == {'ck_reviews_preprocessed_source_type', 'ck_reviews_preprocessed_silver_all_or_none'}
+
+
+@pytest.mark.requires_db
+def test_revision_0004_accepts_unbuilt_and_built_rows(test_db_session):
+    conn = test_db_session.connection()
+    unbuilt, built, empty = uuid7(), uuid7(), uuid7()
+    for number, review_id in enumerate((unbuilt, built, empty)):
+        _insert_master_index_row(conn, review_id, f'rp-0004-ok-{number}')
+    _insert_preprocessed(conn, unbuilt, 'rp-0004-ok-0', refined_text='old')
+    _insert_preprocessed(
+        conn, built, 'rp-0004-ok-1', model_input_text='앱 [TEL]', display_text='앱 [TEL]', silver_version='1'
+    )
+    _insert_preprocessed(conn, empty, 'rp-0004-ok-2', model_input_text='', display_text='', silver_version='1')
+
+    rows = conn.execute(
+        text(
+            "SELECT review_id, model_input_text, display_text, silver_version, source_type "
+            "FROM reviews_preprocessed WHERE review_id IN (:a, :b, :c)"
+        ),
+        {'a': unbuilt, 'b': built, 'c': empty},
+    ).all()
+    assert {tuple(row) for row in rows} == {
+        (unbuilt, None, None, None, 'APP_REVIEW'),
+        (built, '앱 [TEL]', '앱 [TEL]', '1', 'APP_REVIEW'),
+        (empty, '', '', '1', 'APP_REVIEW'),
+    }
+
+
+@pytest.mark.requires_db
+@pytest.mark.parametrize(
+    ('case', 'constraint'),
+    [
+        ('duplicate_review_id', 'reviews_preprocessed_pkey'),
+        ('orphan_review_id', 'fk_review_master_index_to_reviews_preprocessed'),
+        ('model_input_text_without_display_text', 'ck_reviews_preprocessed_silver_all_or_none'),
+        ('model_input_text_without_silver_version', 'ck_reviews_preprocessed_silver_all_or_none'),
+        ('silver_version_alone', 'ck_reviews_preprocessed_silver_all_or_none'),
+        ('unknown_source_type', 'ck_reviews_preprocessed_source_type'),
+    ],
+)
+def test_revision_0004_rejects_rows(test_db_session, case, constraint):
+    conn = test_db_session.connection()
+    review_id = uuid7()
+    _insert_master_index_row(conn, review_id, f'rp-0004-{case}')
+    built = {'model_input_text': 'text', 'display_text': 'text', 'silver_version': '1'}
+    bad_rows = {
+        'duplicate_review_id': [(review_id, 'rp-0004-dup-a', {}), (review_id, 'rp-0004-dup-b', {})],
+        'orphan_review_id': [(uuid7(), 'rp-0004-orphan', {})],
+        'model_input_text_without_display_text': [
+            (review_id, 'rp-0004-half', {'model_input_text': 'text', 'silver_version': '1'})
+        ],
+        'model_input_text_without_silver_version': [
+            (review_id, 'rp-0004-half', {'model_input_text': 'text', 'display_text': 'text'})
+        ],
+        'silver_version_alone': [(review_id, 'rp-0004-half', {'silver_version': '1'})],
+        'unknown_source_type': [(review_id, 'rp-0004-source', {**built, 'source_type': 'SURVEY'})],
+    }[case]
+
+    with pytest.raises(IntegrityError) as exc_info:
+        with test_db_session.begin_nested():
+            for row_review_id, platform_review_id, columns in bad_rows:
+                _insert_preprocessed(conn, row_review_id, platform_review_id, **columns)
+
+    assert exc_info.value.orig.diag.constraint_name == constraint
+
+
+@pytest.mark.requires_db
+def test_revision_0004_cascades_a_review_delete_to_its_silver_row(test_db_session):
+    conn = test_db_session.connection()
+    review_id = uuid7()
+    _insert_master_index_row(conn, review_id, 'rp-0004-cascade')
+    _insert_preprocessed(conn, review_id, 'rp-0004-cascade', refined_text='text')
+
+    conn.execute(text("DELETE FROM review_master_index WHERE review_id = :id"), {'id': review_id})
+
+    assert conn.execute(
+        text("SELECT count(*) FROM reviews_preprocessed WHERE review_id = :id"), {'id': review_id}
+    ).scalar_one() == 0
+
+
+@pytest.mark.requires_db
+def test_revision_0004_down_and_up_again_touch_only_what_it_adds(test_db_engine, alembic_config):
+    """upgrade -> downgrade -> upgrade: the downgrade removes exactly what the upgrade added.
+
+    Existing rows survive both directions: the upgrade leaves their values alone and fills the
+    new columns with NULL (source_type with its default).
+    """
+    review_id = uuid7()
+    try:
+        at_head = _table_shape(test_db_engine)
+        command.downgrade(alembic_config, REVISION_0003)
+        at_0003 = _table_shape(test_db_engine)
+
+        assert _alembic_version(test_db_engine) == REVISION_0003
+        assert set(at_head['columns']) - set(at_0003['columns']) == SILVER_COLUMNS
+        assert set(at_head['constraints']) - set(at_0003['constraints']) == REVISION_0004_CONSTRAINTS
+        assert set(at_head['indexes']) - set(at_0003['indexes']) == {'reviews_preprocessed_pkey'}
+        # nothing the upgrade did not add is changed by the downgrade
+        assert {name: at_head['columns'][name] for name in at_0003['columns']} == at_0003['columns']
+        assert {name: at_head['constraints'][name] for name in at_0003['constraints']} == at_0003['constraints']
+        assert {name: at_head['indexes'][name] for name in at_0003['indexes']} == at_0003['indexes']
+
+        with test_db_engine.begin() as conn:
+            _insert_master_index_row(conn, review_id, 'rp-0004-roundtrip')
+            _insert_preprocessed(conn, review_id, 'rp-0004-roundtrip', refined_text='v1 text')
+        with test_db_engine.connect() as conn:
+            before = conn.execute(
+                text("SELECT refined_text, created_at, updated_at FROM reviews_preprocessed WHERE review_id = :id"),
+                {'id': review_id},
+            ).one()
+
+        command.upgrade(alembic_config, REVISION_0004)
+        assert _table_shape(test_db_engine) == at_head
+        with test_db_engine.connect() as conn:
+            after = conn.execute(
+                text(
+                    "SELECT refined_text, created_at, updated_at, model_input_text, display_text, "
+                    "silver_version, source_type FROM reviews_preprocessed WHERE review_id = :id"
+                ),
+                {'id': review_id},
+            ).one()
+        assert tuple(after) == (*before, None, None, None, 'APP_REVIEW')
+
+        command.downgrade(alembic_config, REVISION_0003)
+        assert _table_shape(test_db_engine) == at_0003
+        command.upgrade(alembic_config, REVISION_0004)
+        assert _table_shape(test_db_engine) == at_head
+    finally:
+        command.upgrade(alembic_config, 'head')
+        with test_db_engine.begin() as conn:
+            conn.execute(text("DELETE FROM review_master_index WHERE review_id = :id"), {'id': review_id})
+            conn.execute(text("DELETE FROM apps WHERE platform_app_id LIKE 'rp-0004-%'"))
+    assert _table_shape(test_db_engine) == at_head
+
+
+@pytest.mark.requires_db
+@pytest.mark.parametrize('violation', ['duplicate_review_id', 'orphan_review_id'])
+def test_revision_0004_upgrade_fails_on_violating_rows_and_leaves_them(
+    test_db_engine, alembic_config, violation
+):
+    """Like 0002, the revision deletes nothing: the constraint fails and the transaction rolls back."""
+    review_id = uuid7()
+    rows = {
+        'duplicate_review_id': [(review_id, 'rp-0004-dup-a'), (review_id, 'rp-0004-dup-b')],
+        'orphan_review_id': [(review_id, 'rp-0004-ok'), (uuid7(), 'rp-0004-orphan')],
+    }[violation]
+    platform_review_ids = [platform_review_id for _, platform_review_id in rows]
+    try:
+        command.downgrade(alembic_config, REVISION_0003)
+        at_0003 = _table_shape(test_db_engine)
+        with test_db_engine.begin() as conn:
+            _insert_master_index_row(conn, review_id, f'rp-0004-{violation}')
+            for row_review_id, platform_review_id in rows:
+                _insert_preprocessed(conn, row_review_id, platform_review_id, refined_text=platform_review_id)
+
+        with pytest.raises(IntegrityError):
+            command.upgrade(alembic_config, REVISION_0004)
+
+        assert _alembic_version(test_db_engine) == REVISION_0003
+        assert _table_shape(test_db_engine) == at_0003
+        with test_db_engine.connect() as conn:
+            kept = conn.execute(
+                text(
+                    "SELECT review_id, platform_review_id, refined_text FROM reviews_preprocessed "
+                    "WHERE platform_review_id = ANY(:pids)"
+                ),
+                {'pids': platform_review_ids},
+            ).all()
+        assert sorted(map(tuple, kept), key=lambda row: row[1]) == sorted(
+            [(row_review_id, pid, pid) for row_review_id, pid in rows], key=lambda row: row[1]
+        )
+    finally:
+        with test_db_engine.begin() as conn:
+            conn.execute(
+                text("DELETE FROM reviews_preprocessed WHERE platform_review_id = ANY(:pids)"),
+                {'pids': platform_review_ids},
+            )
+            conn.execute(text("DELETE FROM review_master_index WHERE review_id = :id"), {'id': review_id})
+            conn.execute(text("DELETE FROM apps WHERE platform_app_id LIKE 'rp-0004-%'"))
+        command.upgrade(alembic_config, 'head')
+    assert REVISION_0004_CONSTRAINTS <= set(_table_shape(test_db_engine)['constraints'])
 
 
 if __name__ == '__main__':

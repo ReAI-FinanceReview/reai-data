@@ -76,6 +76,27 @@ def pipeline(tmp_path):
     ), mock_storage
 
 
+def _add_master_index_row(db_session, review_id, platform_review_id):
+    """reviews_preprocessed.review_id references review_master_index (revision 20261215_0004)."""
+    from datetime import datetime, timezone
+
+    from src.models.apps import App
+    from src.models.enums import PlatformType
+    from src.models.review_master_index import ReviewMasterIndex
+
+    app_id = uuid7()
+    now = datetime.now(timezone.utc)
+    db_session.add(App(app_id=app_id, platform_app_id=f"cleanse-{app_id}",
+                       platform_type=PlatformType.APPSTORE, name="Cleanse Test App"))
+    db_session.flush()
+    db_session.add(ReviewMasterIndex(
+        review_id=review_id, app_id=app_id, platform_review_id=platform_review_id,
+        platform_type=PlatformType.APPSTORE, review_created_at=now, ingested_at=now,
+        processing_status=ProcessingStatusType.RAW, retry_count=0, is_active=True, is_reply=False,
+    ))
+    db_session.flush()
+
+
 def _make_pipeline_for_update_db_status(tmp_path, db_session):
     synonyms = {}
     profanity = []
@@ -98,6 +119,7 @@ def test_update_db_status_upserts_preprocessed_text_without_rewriting_review_id(
 ):
     review_id = uuid7()
     platform_review_id = "cleanse-upsert-stable"
+    _add_master_index_row(test_db_session, review_id, platform_review_id)
     test_db_session.add(
         ReviewPreprocessed(
             review_id=review_id,
@@ -134,6 +156,7 @@ def test_update_db_status_rejects_platform_review_id_review_id_mismatch(
     stored_review_id = uuid7()
     incoming_review_id = uuid7()
     platform_review_id = "cleanse-upsert-mismatch"
+    _add_master_index_row(test_db_session, stored_review_id, platform_review_id)
     test_db_session.add(
         ReviewPreprocessed(
             review_id=stored_review_id,
@@ -237,7 +260,10 @@ def test_pipeline_keeps_only_the_loaded_copy_of_a_review_bronze_holds_under_seve
 
     Of a review with several review_ids only the copy in review_master_index is cleansed; a review
     none of whose copies was loaded is dropped whole; a review Bronze holds once is cleansed as
-    before, loaded or not. Bronze objects and the master index rows are real (OCI dev bucket, test DB).
+    before. A single copy that was never loaded is an orphan: since revision 20261215_0004 its
+    reviews_preprocessed row breaks the foreign key and fails its app group, which
+    test_pipeline_fails_an_app_group_holding_a_bronze_row_missing_from_the_master_index covers, so
+    this partition holds none. Bronze objects and the master index rows are real (OCI dev bucket, test DB).
     """
     import logging
     from datetime import datetime, timezone
@@ -266,7 +292,7 @@ def test_pipeline_keeps_only_the_loaded_copy_of_a_review_bronze_holds_under_seve
     app_id = uuid7()
     loaded, retry_1, retry_2 = str(uuid7()), str(uuid7()), str(uuid7())  # one review, three crawls
     never_loaded_1, never_loaded_2 = str(uuid7()), str(uuid7())
-    single_loaded, single_not_loaded = str(uuid7()), str(uuid7())
+    single_loaded = str(uuid7())
 
     def bronze_row(review_id, platform_review_id):
         return AppReviewSchema(
@@ -277,11 +303,11 @@ def test_pipeline_keeps_only_the_loaded_copy_of_a_review_bronze_holds_under_seve
 
     objects = [  # the first crawl, then two retries of it
         [bronze_row(loaded, 'retry-dup'), bronze_row(never_loaded_1, 'retry-dup-unloaded'),
-         bronze_row(single_loaded, 'retry-single'), bronze_row(single_not_loaded, 'retry-single-unloaded')],
+         bronze_row(single_loaded, 'retry-single')],
         [bronze_row(retry_1, 'retry-dup'), bronze_row(never_loaded_2, 'retry-dup-unloaded')],
         [bronze_row(retry_2, 'retry-dup')],
     ]
-    platform_review_ids = ['retry-dup', 'retry-dup-unloaded', 'retry-single', 'retry-single-unloaded']
+    platform_review_ids = ['retry-dup', 'retry-dup-unloaded', 'retry-single']
     bronze_keys = [
         f'bronze/app_reviews/year={target_date.year}/month={target_date.month:02d}/day={target_date.day:02d}'
         f'/appstore_{number}.parquet'
@@ -310,7 +336,7 @@ def test_pipeline_keeps_only_the_loaded_copy_of_a_review_bronze_holds_under_seve
             synonyms_path=tmp_synonyms, profanity_path=tmp_profanity,
         ).run(target_date=target_date)
 
-        assert (result['processed'], result['skipped'], result['duplicates_dropped']) == (3, 0, 4)
+        assert (result['processed'], result['skipped'], result['duplicates_dropped']) == (2, 0, 4)
         assert [record.getMessage() for record in warnings.records] == [
             '  Dropped 4 duplicate Bronze rows: 2 platform_review_ids had more than one review_id, '
             '1 of them with none in review_master_index'
@@ -319,7 +345,7 @@ def test_pipeline_keeps_only_the_loaded_copy_of_a_review_bronze_holds_under_seve
         cleansed = [
             (row['platform_review_id'], row['review_id']) for row in storage.get_parquet(silver_key).to_pylist()
         ]
-        expected = {('retry-dup', loaded), ('retry-single', single_loaded), ('retry-single-unloaded', single_not_loaded)}
+        expected = {('retry-dup', loaded), ('retry-single', single_loaded)}
         assert sorted(cleansed) == sorted(expected)
         with test_db_engine.connect() as conn:
             preprocessed = conn.execute(
