@@ -7,7 +7,8 @@
 Tests that need the real test PostgreSQL database, and for a few also the test MinIO
 (`minio_bucket`). They use the database fixtures in `../conftest.py`, so every test here depends on
 `test_db_url`, except `test_pipeline_integration.py`, which is here for its
-`@pytest.mark.integration`. A module whose name ends in `_integration` is the database half of a
+`@pytest.mark.integration`, and `test_llm_smoke_cli_integration.py`, which uses only the local
+Responses API server (`openai_api_server`, used only from this folder). A module whose name ends in `_integration` is the database half of a
 module in `../unit/`; the docstrings of both halves name each other.
 
 ## Key Files
@@ -16,12 +17,13 @@ module in `../unit/`; the docstrings of both halves name each other.
 |------|-------------|
 | `test_backend_datamart_contract_integration.py` | The four Gold mart tables match the contract: columns, primary keys, indexes and foreign keys, the range-partitioned review list, the dashboard read shapes, and the rows the readiness step generates |
 | `test_backend_datamart_serving_readiness_integration.py` | The real pipeline CLI aggregate step fills the marts |
-| `test_post_aggregate_validation.py` | `PostAggregateValidator` checks, severities, and report shape |
+| `test_post_aggregate_validation_integration.py` | `PostAggregateValidator` checks, severities, and report shape, including `summary_null_rate` as a warning that never fails the run and its query (SKIPPED reviews do not count, an ANALYZED review without an action row does) |
 | `test_cleanse_integration.py` | `update_db_status` upserts into `reviews_preprocessed` without rewriting `review_id`, and dropping the duplicate Bronze rows a retried crawl leaves (test MinIO and test database) |
 | `test_gold_absa_analyzer_integration.py` | Colloquial-predicate and sentiment-quality cases, the SKIPPED path, and `process_batch` recording skipped reviews, against the test database |
 | `test_gold_embedding_generator_integration.py` | `process_batch` takes only CLEANED reviews and skips embedded ones |
 | `test_gold_orchestrator_integration.py` | The SKIPPED cases and when `run_gold` fails, against the real database and analyzers |
-| `test_gold_dept_assigner_integration.py` | `save_assignment`, `assign_batch`, retrying failed rows, two assigners on one review, the review join on the real schema, and the run token total |
+| `test_gold_dept_assigner_integration.py` | `save_assignment`, `assign_batch`, retrying failed rows, two assigners on one review, the review join on the real schema, and the run token total; the LLM assigner over `openai_api_server` (the recorded request carries the `dept_assign` role, `store: false` and no sampling field; the log keeps role, usage, `cost_usd`, the returned model, `retrieval_top_k`), and a banned `DEPT_ASSIGN_MODEL` that leaves `run_dept_assign` successful with a warning and sends nothing |
+| `test_gold_action_analyzer_integration.py` | The LLM summary over `openai_api_server` and the test database: the recorded request (role model, effort, `max_output_tokens`, `store: false`, instructions, no sampling field), the ledger payload, an answer without output text (`FAILED`, `empty_output`, review still analyzed), a 4xx sent once and a 5xx retried (each logging the error class and the API's message), a banned summary model or an unreadable role config that sends nothing; expected values come from the fixture JSON |
 | `test_batch_loader_integration.py` | Pending/failed batch consumption into `review_master_index` |
 | `test_bronze_loading.py` | Bronze Parquet → DB load integration |
 | `test_app_version_backfill_integration.py` | The `app_version` backfill against committed rows (`backfill_db`): target loading and ordering, dry-run / apply / re-run, `updated_at`, confirmed vs unverified misses, per-app commits, an app whose UPDATE fails on a held row lock being rolled back alone, no open transaction while waiting, the empty-feed cutoff, Play versions with the confirmed end, a failed Play request as an `error` row |
@@ -34,6 +36,7 @@ module in `../unit/`; the docstrings of both halves name each other.
 | `test_database_schema_integration.py` | Schema objects created by `schema_v4.sql` |
 | `test_pipeline_cli_validation.py` | `--target-date` validation |
 | `test_pipeline_integration.py` | Preprocess smoke run; skipped unless `DATABASE_URL` is set, and then it runs on that database, not the test one |
+| `test_llm_smoke_cli_integration.py` | `scripts/llm_smoke.py` `run_smoke` against the local Responses API server with a dummy key: the request per role (effort, output cap, no sampling field, structured output for `dept_assign`), the report, the raw body saved as the fixture, a body holding the key not saved, an empty answer and a rejected parameter as exit 1 |
 | `test_bootstrap_db_integration.py` | Bootstrap against the test database: the seed files are safe to re-run, the seeded open links match the crawl id files, an explicit database URL wins over the environment for Alembic, migrations leave earlier loggers enabled |
 
 ## For AI Agents

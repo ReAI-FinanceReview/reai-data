@@ -11,11 +11,14 @@ tests that need the test database are in ``tests/integration/test_gold_dept_assi
 """
 
 import importlib.util
+import json
+import logging
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+import yaml
 from uuid6 import uuid7
 
 from src.gold.dept_assigner import (
@@ -35,6 +38,7 @@ from src.gold.dept_assigner import (
     org_depth,
     unclassified,
 )
+from src.gold.llm_roles import cost_usd, load_llm_config, load_role
 from src.gold.dept_eval import (
     Label,
     evaluate,
@@ -44,7 +48,16 @@ from src.gold.dept_eval import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
+CONFIG_PATH = str(ROOT / "config" / "crawler_config.yml")
 REVISION_PATH = ROOT / "alembic" / "versions" / "20260813_0002_reviews_assigned_review_id_unique.py"
+
+
+@pytest.fixture(autouse=True)
+def _no_model_override(monkeypatch):
+    """src.gold.action_analyzer loads the checkout's .env at import, so a DEPT_ASSIGN_MODEL there
+    would otherwise decide every load_role("dept_assign") in this module. Tests that need an
+    override set it themselves."""
+    monkeypatch.delenv("DEPT_ASSIGN_MODEL", raising=False)
 
 
 # ─────────────────────────────────────────────
@@ -538,6 +551,8 @@ class _FakeOutputItem:
 
 
 class _FakeResponse:
+    model = "gpt-6-luna"
+
     def __init__(self, parsed=None, output=None):
         self.output_parsed = parsed
         self.output = output or []
@@ -584,7 +599,7 @@ def _make_llm_assigner(orgs, keywords_by_review, response=None):
     assigner.logger = MagicMock()
     assigner.db_connector = MagicMock()
     assigner.retriever = OrgCandidateRetriever(top_k=DEFAULT_TOP_K)
-    assigner.model = LLMAssigner.DEFAULT_MODEL
+    assigner.role = load_role(LLMAssigner.LLM_ROLE, CONFIG_PATH)
     assigner._client = _FakeOpenAI(response) if response is not None else None
     return assigner, _FakeSession(orgs, keywords_by_review)
 
@@ -641,14 +656,19 @@ class TestLLMAssigner:
         assert result.assignment_reason == "로그인 장애"
         assert result.is_failed is False
 
-    def test_uses_zero_temperature(self):
+    def test_sends_the_role_params_and_no_sampling_field(self):
         response = _FakeResponse(parsed=DeptChoice(org_id="1-1-2", reason="r", confidence=0.5))
         assigner, session, rid = self._setup(response, ["로그인"])
 
         assigner.assign(session, rid)
 
-        assert assigner._client.responses.calls[0]["temperature"] == 0.0
-        assert assigner._client.responses.calls[0]["text_format"] is DeptChoice
+        call = assigner._client.responses.calls[0]
+        assert call["model"] == assigner.role.model
+        assert call["reasoning"] == {"effort": assigner.role.reasoning_effort}
+        assert call["max_output_tokens"] == assigner.role.max_output_tokens
+        assert call["text_format"] is DeptChoice
+        # 추론 모델은 기본값이 아닌 샘플링 값을 받지 않는다 (#17′).
+        assert not {"temperature", "top_p", "top_k"} & set(call)
 
     def test_org_id_outside_candidates_is_rejected(self):
         response = _FakeResponse(parsed=DeptChoice(org_id="99-9", reason="지어냄", confidence=0.99))
@@ -658,7 +678,7 @@ class TestLLMAssigner:
 
         assert result.assigned_dept == [UNCLASSIFIED]
         assert "99-9" in result.assignment_reason
-        # temperature 0 에서 재시도해도 같은 값이 나오므로 실패로 표시하지 않는다.
+        # 같은 프롬프트로 다시 과금해도 나아진다는 근거가 없으므로 실패로 표시하지 않는다.
         assert result.is_failed is False
 
     def test_model_may_decline_to_choose(self):
@@ -714,6 +734,25 @@ class TestLLMAssigner:
         log = session.added[0]
         assert log.result_payload["usage"]["total_tokens"] == 1240
         assert log.result_payload["choice"]["org_id"] == "1-1-2"
+        assert log.result_payload["role"] == "dept_assign"
+        assert log.result_payload["model_returned"] == "gpt-6-luna"
+        assert log.result_payload["cost_usd"] == pytest.approx(
+            cost_usd(assigner.role.model, log.result_payload["usage"], CONFIG_PATH)
+        )
+        assert log.result_payload["cost_usd"] > 0
+        assert log.model_name == assigner.role.model
+
+    def test_log_params_name_the_retrieval_top_k_apart_from_request_params(self):
+        """검색기의 top_k 가 샘플링 값 top_k 로 읽히지 않는다 (#17′ 감사)."""
+        response = _FakeResponse(parsed=DeptChoice(org_id="1-1-2", reason="r", confidence=0.5))
+        assigner, session, rid = self._setup(response, ["로그인"])
+
+        assigner.assign(session, rid)
+
+        params = json.loads(session.added[0].params)
+        assert params["retrieval_top_k"] == DEFAULT_TOP_K
+        assert params["store"] is False
+        assert not {"temperature", "top_p", "top_k"} & set(params)
 
     def test_prompt_lists_candidates_with_matches(self):
         assigner, _ = _make_llm_assigner(self.ORGS, {})
@@ -799,22 +838,106 @@ class TestLLMAssignerGuardrailAndConfig:
     def test_model_is_read_per_instance_not_at_import(self, monkeypatch):
         """실제 __init__ 을 태운다. __new__ 로 만들고 테스트가 getenv 를 다시
         호출하면 되돌린 코드에도 통과해, 이름이 가리키는 회귀를 못 잡는다."""
-        monkeypatch.setenv(LLMAssigner.MODEL_ENV, "gpt-4o")
+        monkeypatch.setenv("DEPT_ASSIGN_MODEL", "gpt-6.1-terra")
         monkeypatch.setattr(
             "src.gold.dept_assigner.DatabaseConnector", lambda *a, **k: MagicMock()
         )
 
-        assigner = LLMAssigner()
+        assigner = LLMAssigner(CONFIG_PATH)
 
-        assert assigner.model == "gpt-4o"
+        assert assigner.role.model == "gpt-6.1-terra"
 
-    def test_default_model_used_when_env_absent(self, monkeypatch):
-        monkeypatch.delenv(LLMAssigner.MODEL_ENV, raising=False)
+    def test_role_model_used_when_env_absent(self, monkeypatch):
+        monkeypatch.delenv("DEPT_ASSIGN_MODEL", raising=False)
+        # __init__ reloads .env; without this stub a DEPT_ASSIGN_MODEL in the checkout's .env decides the result.
+        monkeypatch.setattr("src.gold.dept_assigner._load_env", lambda: None)
         monkeypatch.setattr(
             "src.gold.dept_assigner.DatabaseConnector", lambda *a, **k: MagicMock()
         )
 
-        assert LLMAssigner().model == LLMAssigner.DEFAULT_MODEL
+        assert LLMAssigner(CONFIG_PATH).role.model == (
+            load_llm_config(CONFIG_PATH)["roles"]["dept_assign"]["model"]
+        )
+
+    def test_banned_env_override_disables_the_assigner_with_an_error(self, monkeypatch):
+        """금지된 DEPT_ASSIGN_MODEL 은 초기화에서 막힌다. 예외 대신 오류 로그와 빈 클라이언트라,
+        리뷰마다 실패로 남고 스텝은 비(非)마트 배정기 장애로 경고 처리된다."""
+        monkeypatch.setenv("DEPT_ASSIGN_MODEL", "gpt-4o-mini")
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-test-dummy-not-a-key")
+        monkeypatch.setattr("src.gold.dept_assigner._load_env", lambda: None)
+        monkeypatch.setattr(
+            "src.gold.dept_assigner.DatabaseConnector", lambda *a, **k: MagicMock()
+        )
+        errors = []
+
+        class _Errors(logging.Handler):
+            def emit(self, record):
+                if record.levelno >= logging.ERROR:
+                    errors.append(record.getMessage())
+
+        handler = _Errors()
+        logger = logging.getLogger("src.gold.dept_assigner")
+        logger.addHandler(handler)
+        try:
+            assigner = LLMAssigner(CONFIG_PATH)
+        finally:
+            logger.removeHandler(handler)
+
+        assert assigner._client is None
+        assert assigner.role is None
+        assert any("'dept_assign'" in m and "DEPT_ASSIGN_MODEL" in m for m in errors), errors
+
+        rid = uuid7()
+        session = _make_llm_session(self.ORGS, {str(rid): ["로그인"]}, {str(rid): "본문"})
+        result = assigner.assign(session, rid)
+        assert result.is_failed is True
+        assert session.added == []  # no call, so no log row
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            pytest.param(lambda config: config["llm"]["roles"]["dept_assign"].pop("max_output_tokens"),
+                         id="no-role-key"),
+            pytest.param(lambda config: config["llm"]["roles"].pop("dept_assign"), id="no-role"),
+            pytest.param(lambda config: config.pop("llm"), id="no-llm-section"),
+            pytest.param(lambda config: config["llm"].update(roles=["dept_assign"]), id="roles-not-a-mapping"),
+            pytest.param(None, id="no-config-file"),
+        ],
+    )
+    def test_unreadable_role_config_disables_the_assigner_with_an_error(
+        self, monkeypatch, tmp_path, change
+    ):
+        """설정 파일, llm 절, 역할 키가 없어도 예외로 dept_assign 스텝을 멈추지 않는다.
+        금지 모델과 같이 오류 로그(역할 이름)와 빈 클라이언트로 남는다."""
+        path = tmp_path / "crawler_config.yml"
+        if change is not None:
+            config = yaml.safe_load(Path(CONFIG_PATH).read_text(encoding="utf-8"))
+            change(config)
+            path.write_text(yaml.safe_dump(config, allow_unicode=True), encoding="utf-8")
+        monkeypatch.delenv("DEPT_ASSIGN_MODEL", raising=False)
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-test-dummy-not-a-key")
+        monkeypatch.setattr("src.gold.dept_assigner._load_env", lambda: None)
+        monkeypatch.setattr(
+            "src.gold.dept_assigner.DatabaseConnector", lambda *a, **k: MagicMock()
+        )
+        errors = []
+
+        class _Errors(logging.Handler):
+            def emit(self, record):
+                if record.levelno >= logging.ERROR:
+                    errors.append(record.getMessage())
+
+        handler = _Errors()
+        logger = logging.getLogger("src.gold.dept_assigner")
+        logger.addHandler(handler)
+        try:
+            assigner = LLMAssigner(str(path))
+        finally:
+            logger.removeHandler(handler)
+
+        assert assigner._client is None
+        assert assigner.role is None
+        assert any("'dept_assign'" in m for m in errors), errors
 
     def test_missing_api_key_disables_the_client(self, monkeypatch):
         """_init_client 의 분기. .env 재로드가 키를 되살리지 않도록 함께 막는다."""
@@ -836,7 +959,8 @@ class TestUsageAccumulation:
         ])
         # 시도마다 과금되므로 마지막 값으로 덮어쓰면 실제보다 적게 남는다.
         assert merged == {
-            "input_tokens": 300, "output_tokens": 30, "total_tokens": 330, "attempts": 2,
+            "input_tokens": 300, "output_tokens": 30, "reasoning_tokens": 0, "cached_tokens": 0,
+            "total_tokens": 330, "attempts": 2,
         }
 
 

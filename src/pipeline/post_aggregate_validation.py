@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, timedelta
 from typing import Any, Literal
 
+import yaml
 from sqlalchemy import text
 
 from src.utils.db_connector import DatabaseConnector
@@ -54,11 +55,50 @@ class ValidationReport:
         }
 
 
+def load_summary_null_rate_max(config_path: str) -> float:
+    """``post_aggregate_validation.summary_null_rate_max`` from the YAML config (no coded default)."""
+    with open(config_path, "r", encoding="utf-8") as f:
+        value = yaml.safe_load(f)["post_aggregate_validation"]["summary_null_rate_max"]
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:
+        raise ValueError(
+            f"post_aggregate_validation.summary_null_rate_max must be a number in 0..1, got {value!r}"
+        )
+    return float(value)
+
+
+def summary_null_rate_check(analyzed_count: int, null_summary_count: int, max_rate: float) -> ValidationCheck:
+    """Warn when more than ``max_rate`` of the target date's ANALYZED reviews have no LLM summary.
+
+    A model swap that silently returns nothing would otherwise only show as empty mart summaries.
+    Warning severity: it never fails the run.
+    """
+    rate = null_summary_count / analyzed_count if analyzed_count else None
+    passed = rate is None or rate <= max_rate
+    return ValidationCheck(
+        name="summary_null_rate",
+        severity="warning",
+        passed=passed,
+        metrics={
+            "analyzed_count": analyzed_count,
+            "null_summary_count": null_summary_count,
+            "null_rate": rate,
+            "max_rate": max_rate,
+        },
+        message=(
+            None
+            if passed
+            else f"{null_summary_count}/{analyzed_count} analyzed reviews ({rate:.1%}) have no LLM "
+            f"summary; warning above {max_rate:.1%}."
+        ),
+    )
+
+
 class PostAggregateValidator:
     """Validate target-date DB state after Gold aggregation."""
 
     def __init__(self, config_path: str | None = None):
         self.db_connector = DatabaseConnector(config_path) if config_path is not None else DatabaseConnector()
+        self.summary_null_rate_max = load_summary_null_rate_max(self.db_connector.config_path)
 
     def validate(self, target_date: date) -> ValidationReport:
         session = self.db_connector.get_session()
@@ -72,6 +112,7 @@ class PostAggregateValidator:
                 self._check_mart_freshness(session, target_date),
                 self._check_mart_count_consistency(session, target_date),
                 self._check_mart_quality(session, target_date),
+                self._check_summary_null_rate(session, target_date),
             ]
         finally:
             session.close()
@@ -431,6 +472,28 @@ class PostAggregateValidator:
             passed=violation_count == 0,
             metrics=metrics,
             message="Mart rows contain out-of-range quality metrics." if violation_count else None,
+        )
+
+    def _check_summary_null_rate(self, session, target_date: date) -> ValidationCheck:
+        # LEFT JOIN: an ANALYZED review without an action-analysis row has no summary either
+        # (orphan_integrity fails the run for that separately).
+        row = session.execute(
+            text(
+                """
+                SELECT COUNT(*) AS analyzed_count,
+                       COUNT(*) FILTER (WHERE raa.review_summary IS NULL) AS null_summary_count
+                FROM review_master_index rmi
+                LEFT JOIN review_action_analysis raa
+                  ON raa.review_id = rmi.review_id
+                WHERE rmi.review_created_at >= :target_date
+                  AND rmi.review_created_at < :target_date_end
+                  AND rmi.processing_status = 'ANALYZED'
+                """
+            ),
+            self._date_window_params(target_date),
+        ).one()
+        return summary_null_rate_check(
+            int(row.analyzed_count or 0), int(row.null_summary_count or 0), self.summary_null_rate_max
         )
 
     def _analyzed_count(self, session, target_date: date) -> int:

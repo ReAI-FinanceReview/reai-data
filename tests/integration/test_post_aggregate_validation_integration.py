@@ -1,3 +1,9 @@
+"""PostAggregateValidator against the real test database.
+
+The threshold logic of ``summary_null_rate`` and its config value, which need no database, are in
+``tests/unit/test_post_aggregate_validation.py``.
+"""
+
 from __future__ import annotations
 
 import re
@@ -7,6 +13,11 @@ import pytest
 from sqlalchemy import text
 from uuid6 import uuid7
 
+from src.models.apps import App
+from src.models.enums import PlatformType, ProcessingStatusType
+from src.models.review_action_analysis import ReviewActionAnalysis
+from src.models.review_master_index import ReviewMasterIndex
+from src.pipeline.post_aggregate_validation import PostAggregateValidator
 from src.pipeline.steps import run_aggregate, run_post_aggregate_validation
 
 
@@ -29,6 +40,8 @@ SKIPPED_REVIEW_TARGET_DATE = _TODAY - timedelta(days=14)
 # 마트 테스트의 1~13 구간 밖에 두고, 14(위)와 test_gold_aggregator 의 15 도 피한다.
 CLOSED_LINK_IN_RANGE_TARGET_DATE = _TODAY - timedelta(days=16)
 CLOSED_LINK_AFTER_RANGE_TARGET_DATE = _TODAY - timedelta(days=17)
+# summary_null_rate 의 질의만 보는 검증(집계 없음, 롤백 세션)이라 고정 과거 날짜를 쓴다.
+SUMMARY_NULL_QUERY_TARGET_DATE = date(2001, 3, 4)
 
 
 @pytest.mark.requires_db
@@ -612,6 +625,134 @@ def test_post_aggregate_validation_fails_mart_count_mismatch(
             review_id=review_id,
             platform_review_id=platform_review_id,
         )
+
+
+@pytest.mark.requires_db
+def test_post_aggregate_validation_warns_on_missing_summaries_without_failing(
+    test_db_engine,
+    test_db_url,
+    test_db_schema,
+    monkeypatch,
+):
+    """Every other check passes; only the summary is NULL, so the run succeeds with one warning.
+
+    It shares SUCCESS_TARGET_DATE with the success test above; both clean the date before and after.
+    """
+    service_id = uuid7()
+    app_id = uuid7()
+    review_id = uuid7()
+    platform_review_id = f"post-aggregate-null-summary-{review_id}"
+    monkeypatch.setenv("DATABASE_URL", test_db_url)
+    probe = dict(
+        target_date=SUCCESS_TARGET_DATE,
+        service_id=service_id,
+        app_id=app_id,
+        review_id=review_id,
+        platform_review_id=platform_review_id,
+    )
+
+    _cleanup_probe(test_db_engine, **probe)
+    try:
+        with test_db_engine.begin() as connection:
+            _insert_complete_upstream_rows(
+                connection, **probe, include_metadata=True, include_ingestion_batch=True
+            )
+            connection.execute(
+                text("UPDATE review_action_analysis SET review_summary = NULL WHERE review_id = :review_id"),
+                {"review_id": review_id},
+            )
+
+        aggregate_result = run_aggregate(target_date=SUCCESS_TARGET_DATE.isoformat())
+        assert aggregate_result.status == "success", aggregate_result.message
+
+        result = run_post_aggregate_validation(target_date=SUCCESS_TARGET_DATE.isoformat())
+
+        assert result.status == "success", result.message
+        assert result.validations["warnings"] == ["summary_null_rate"]
+        check = _assert_check(result.validations, "summary_null_rate", passed=False)
+        assert check["severity"] == "warning"
+        assert check["metrics"] == {
+            "analyzed_count": 1,
+            "null_summary_count": 1,
+            "null_rate": 1.0,
+            "max_rate": 0.2,
+        }
+        assert "1/1" in check["message"]
+    finally:
+        _cleanup_probe(test_db_engine, **probe)
+
+
+@pytest.mark.requires_db
+def test_summary_null_rate_counts_only_target_date_analyzed_reviews(
+    test_db_session,
+    test_db_url,
+    monkeypatch,
+):
+    """The real query: SKIPPED reviews do not count; an ANALYZED review without an action row does."""
+    monkeypatch.setenv("DATABASE_URL", test_db_url)
+    at = _target_datetime(SUMMARY_NULL_QUERY_TARGET_DATE)
+    app = App(
+        app_id=uuid7(),
+        platform_app_id=f"summary-null-{uuid7()}",
+        platform_type=PlatformType.PLAYSTORE,
+        name="Summary Null App",
+    )
+    test_db_session.add(app)
+    test_db_session.flush()
+
+    def review(status):
+        row = ReviewMasterIndex(
+            review_id=uuid7(),
+            app_id=app.app_id,
+            platform_review_id=f"summary-null-{uuid7()}",
+            platform_type=PlatformType.PLAYSTORE,
+            review_created_at=at,
+            ingested_at=at,
+            processing_status=status,
+            is_active=True,
+            is_reply=False,
+        )
+        test_db_session.add(row)
+        test_db_session.flush()
+        return row.review_id
+
+    def action_row(review_id, summary):
+        test_db_session.add(
+            ReviewActionAnalysis(
+                review_id=review_id,
+                is_action_required=False,
+                action_confidence_score=0.5,
+                is_attention_required=False,
+                is_verified=False,
+                review_summary=summary,
+                analyzed_at=at,
+            )
+        )
+
+    analyzed = [review(ProcessingStatusType.ANALYZED) for _ in range(5)]
+    for review_id in analyzed[:4]:
+        action_row(review_id, "요약 문장입니다.")
+    # analyzed[4] has no action row: no summary either.
+    action_row(review(ProcessingStatusType.SKIPPED), None)
+    test_db_session.flush()
+
+    validator = PostAggregateValidator()
+    at_threshold = validator._check_summary_null_rate(test_db_session, SUMMARY_NULL_QUERY_TARGET_DATE)
+
+    assert at_threshold.passed is True  # 1/5 = 0.2 is not more than 0.2
+    assert at_threshold.metrics["analyzed_count"] == 5
+    assert at_threshold.metrics["null_summary_count"] == 1
+
+    test_db_session.execute(
+        text("UPDATE review_action_analysis SET review_summary = NULL WHERE review_id = :review_id"),
+        {"review_id": analyzed[0]},
+    )
+    above = validator._check_summary_null_rate(test_db_session, SUMMARY_NULL_QUERY_TARGET_DATE)
+
+    assert above.passed is False
+    assert above.severity == "warning"
+    assert above.metrics["null_summary_count"] == 2
+    assert above.metrics["null_rate"] == pytest.approx(0.4)
 
 
 def _assert_check(validations, check_name: str, *, passed: bool):

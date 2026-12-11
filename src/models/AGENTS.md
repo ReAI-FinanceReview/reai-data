@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-10T00:00:00Z -->
 
 # src/models
 
@@ -22,7 +22,7 @@ queried — Gold analysis reads `ReviewPreprocessed` directly.
 | `organizations.py` | `Organization` — 114-row org hierarchy. **Docstring claims `ltree`, but the DDL has none**: `org_id` is plain `TEXT` with hyphen levels (`1`, `1-1`, `10-5`). ltree was removed in issue #32 |
 | `review_master_index.py` | `ReviewMasterIndex` — central hub across Bronze → Silver → Gold; carries `processing_status`, `retry_count`, `error_message` |
 | `ingestion_batch.py` | `IngestionBatch` — Parquet batch ingestion state and batch-level DLQ |
-| `review.py` | `Review` — Bronze raw review. Also written to Parquet; the ORM path is used by `src/gold/action_analyzer.py:221` |
+| `review.py` | `Review` — Bronze raw review. Also written to Parquet; the ORM path is used by `src/gold/action_analyzer.py:231` |
 | `review_preprocessed.py` | `ReviewPreprocessed` — Silver cleansed text, and the primary DB input to Gold analysis (`src/gold/absa_analyzer.py:239,635`). Also written to Parquet |
 | `review_embedding.py` | `ReviewEmbedding` — pgvector embedding column |
 | `review_aspects.py` | `ReviewAspect` — ABSA keyword/sentiment/category rows |
@@ -52,7 +52,7 @@ None.
   PostgreSQL and are queried: the loader inserts `app_reviews` (`src/loaders/batch_loader.py:214`),
   cleansing upserts `reviews_preprocessed` (`ReviewCleaningPipeline._update_db_status` in
   `src/processing/cleanse.py`), and Gold reads both
-  (`src/gold/absa_analyzer.py:239,635`, `src/gold/action_analyzer.py:228`). The Parquet files are
+  (`src/gold/absa_analyzer.py:239,635`, `src/gold/action_analyzer.py:238`). The Parquet files are
   copies, so a column change goes into the model and `src/schemas/parquet/` together, and for Silver
   also into the record dicts `src/processing/cleanse.py` writes, which no schema checks. The module
   docstrings of `review.py` and `review_preprocessed.py` still say the tables are Parquet-only and

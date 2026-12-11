@@ -36,6 +36,7 @@ from src.gold.assigner_ids import (  # noqa: F401  (기존 import 경로 유지�
     ASSIGNER_RULE,
     KNOWN_ASSIGNERS,
 )
+from src.gold.llm_roles import extract_usage, load_role, request_params
 from src.models.enums import AnalysisStatusType
 from src.models.llm_analysis_log import LLMAnalysisLog
 from src.utils.db_connector import DatabaseConnector
@@ -560,17 +561,18 @@ class LLMAssigner(_BatchAssignerBase):
     나온다. 후보를 좁히지 않고 114개 부서를 통째로 넣지 않는 이유도 같다 —
     입력이 달라지면 비교가 성립하지 않는다.
 
-    temperature 는 0.0 이다. 같은 리뷰에 매번 다른 부서가 나오면 평가 수치가
-    무엇을 재는지 알 수 없고, 재실행 시 배정이 흔들려 운영에서도 곤란하다.
+    모델과 요청 인자는 역할 설정 ``llm.roles.dept_assign`` 에서 읽는다(환경 변수
+    DEPT_ASSIGN_MODEL 이 모델을 덮어쓴다). temperature 같은 샘플링 값은 보내지 않는다(#17′):
+    추론 모델은 기본값이 아닌 샘플링 값을 받지 않으므로, 재현성은 고정값으로 가정하지
+    않고 reasoning effort 를 가장 낮게 두고 측정한다. 금지된 모델이면 초기화 때 오류를
+    남기고 클라이언트를 만들지 않아, 모든 리뷰가 실패로 기록된다.
 
     호출 1건당 리뷰 1건이다. 여러 리뷰를 한 번에 묶으면 토큰은 아끼지만 후보
     집합이 섞여 판정 근거가 흐려지고, 한 건이 깨질 때 배치 전체가 날아간다.
     """
 
     ASSIGNER = ASSIGNER_LLM
-    DEFAULT_MODEL = "gpt-4o-mini"
-    MODEL_ENV = "DEPT_ASSIGN_MODEL"
-    TEMPERATURE = 0.0
+    LLM_ROLE = "dept_assign"
     MAX_RETRIES = 3
     RETRY_BACKOFF_SECONDS = 2.0
     SOURCE_TABLE = "reviews_assigned"
@@ -585,7 +587,16 @@ class LLMAssigner(_BatchAssignerBase):
         # 조용히 무시된다. 형제 모듈처럼 .env 를 명시적으로 로드하고 인스턴스
         # 생성 시점에 읽는다.
         _load_env()
-        self.model = os.getenv(self.MODEL_ENV, self.DEFAULT_MODEL)
+        try:
+            self.role = load_role(self.LLM_ROLE, config_path)
+        except ValueError as exc:
+            # 예외로 올리면 dept_assign 스텝 전체가 실패한다. 마트가 읽지 않는 배정기의
+            # 장애는 스텝이 경고로 넘기므로(steps.run_dept_assign), 키가 없을 때처럼
+            # 클라이언트 없이 두어 리뷰마다 실패로 기록되게 한다.
+            self.logger.error(f"LLM 배정 비활성화: {exc}")
+            self.role = None
+            self._client = None
+            return
         self._client = self._init_client()
 
     def _clip(self, text_value: str) -> str:
@@ -701,9 +712,12 @@ class LLMAssigner(_BatchAssignerBase):
         prompt = self.build_prompt(context, candidates)
         log = self._start_log(session, review_id, len(candidates))
 
-        choice, usage, error = self._call_llm(prompt, review_id)
+        choice, usage, error, model_returned = self._call_llm(prompt, review_id)
         if choice is None:
-            self._finish_log(log, AnalysisStatusType.FAILED, usage=usage, error=error)
+            self._finish_log(
+                log, AnalysisStatusType.FAILED, usage=usage, error=error,
+                model_returned=model_returned,
+            )
             return unclassified(
                 review_id, error or "LLM 호출 실패", failed=True, assigner=self.ASSIGNER
             )
@@ -714,8 +728,8 @@ class LLMAssigner(_BatchAssignerBase):
         # 지시를 지킬수록 환각으로 거부된다.
         allowed = {org for c in candidates for org in expand_org_path(c.org_id)}
         if choice.org_id != UNCLASSIFIED and choice.org_id not in allowed:
-            # 후보 밖 org_id 는 환각이다. temperature 0 에서 재시도해도 같은 값이
-            # 나오므로 실패로 표시해 재시도를 유도하지 않고 미분류로 닫는다.
+            # 후보 밖 org_id 는 환각이다. 같은 프롬프트로 다시 과금해도 나아진다는
+            # 근거가 없으므로 실패로 표시해 재시도를 유도하지 않고 미분류로 닫는다.
             reason = self._clip(f"LLM 이 후보 밖 org_id 반환: {choice.org_id}")
             self.logger.warning(f"[{review_id}] {reason}")
             # 정상 배정과 같은 인자로 남기면 로그만으로 환각률을 셀 수 없다.
@@ -725,10 +739,14 @@ class LLMAssigner(_BatchAssignerBase):
                 usage=usage,
                 payload={**choice.model_dump(), "guardrail_violation": True,
                          "allowed": sorted(allowed)},
+                model_returned=model_returned,
             )
             return unclassified(review_id, reason, assigner=self.ASSIGNER)
 
-        self._finish_log(log, AnalysisStatusType.SUCCESS, usage=usage, payload=choice.model_dump())
+        self._finish_log(
+            log, AnalysisStatusType.SUCCESS, usage=usage, payload=choice.model_dump(),
+            model_returned=model_returned,
+        )
 
         if choice.org_id == UNCLASSIFIED:
             return unclassified(
@@ -746,36 +764,37 @@ class LLMAssigner(_BatchAssignerBase):
         )
 
     def _call_llm(self, prompt: str, review_id: UUID):
-        """(choice, usage, error) 를 돌려준다. 재시도는 여기서만 한다."""
+        """(choice, usage, error, model_returned) 를 돌려준다. 재시도는 여기서만 한다."""
         import time
 
         last_error: Optional[str] = None
         # 시도마다 덮어쓰면 성공했으나 파싱이 실패한 호출의 토큰이 기록에서
         # 사라진다. 사용량 집계가 유일한 비용 통제 수단이므로 누적한다.
         usages: List[dict] = []
+        model_returned: Optional[str] = None
 
         for attempt in range(1, self.MAX_RETRIES + 1):
             try:
                 response = self._client.responses.parse(
-                    model=self.model,
+                    **request_params(self.role),
                     instructions=_LLM_INSTRUCTIONS.format(unclassified=UNCLASSIFIED),
                     input=prompt,
-                    temperature=self.TEMPERATURE,
                     text_format=DeptChoice,
                 )
+                model_returned = getattr(response, "model", None)
                 attempt_usage = _extract_usage(response)
                 if attempt_usage:
                     usages.append(attempt_usage)
 
                 refusal = _first_refusal(response)
                 if refusal:
-                    return None, _sum_usage(usages), f"LLM 거부: {refusal}"
+                    return None, _sum_usage(usages), f"LLM 거부: {refusal}", model_returned
 
                 parsed = getattr(response, "output_parsed", None)
                 if parsed is None:
                     last_error = "구조화 응답 파싱 실패 (output_parsed 없음)"
                 else:
-                    return parsed, _sum_usage(usages), None
+                    return parsed, _sum_usage(usages), None, model_returned
             except RateLimitError as exc:
                 last_error = f"RateLimitError: {exc}"
                 self.logger.warning(f"[{review_id}] LLM RateLimit (시도 {attempt})")
@@ -793,7 +812,7 @@ class LLMAssigner(_BatchAssignerBase):
             if attempt < self.MAX_RETRIES:
                 time.sleep(self.RETRY_BACKOFF_SECONDS * attempt)
 
-        return None, _sum_usage(usages), last_error or "max retries exceeded"
+        return None, _sum_usage(usages), last_error or "max retries exceeded", model_returned
 
     # ------------------------------------------------------------------
     # 호출 로그 (토큰 사용량 포함)
@@ -803,10 +822,12 @@ class LLMAssigner(_BatchAssignerBase):
         log = LLMAnalysisLog(
             source_table=self.SOURCE_TABLE,
             source_record_id=str(review_id),
-            model_name=self.model,
+            model_name=self.role.model,
+            # retrieval_top_k 는 후보 검색기의 값이다. 요청 인자(샘플링 값 top_k 포함)와 섞여
+            # 읽히지 않도록 이름을 구분한다(#17′).
             params=json.dumps(
-                {"temperature": self.TEMPERATURE, "top_k": self.retriever.top_k,
-                 "candidates": candidate_count},
+                {**{k: v for k, v in request_params(self.role).items() if k != "model"},
+                 "retrieval_top_k": self.retriever.top_k, "candidates": candidate_count},
                 ensure_ascii=False,
             ),
             status=AnalysisStatusType.PROCESSING,
@@ -823,10 +844,17 @@ class LLMAssigner(_BatchAssignerBase):
         usage: Optional[dict] = None,
         payload: Optional[dict] = None,
         error: Optional[str] = None,
+        model_returned: Optional[str] = None,
     ) -> None:
-        """토큰 사용량을 남긴다. 상한을 두지 않기로 했으므로 사후 집계가 유일한 통제 수단이다."""
+        """토큰 사용량과 비용을 남긴다. 상한을 두지 않기로 했으므로 사후 집계가 유일한 통제 수단이다."""
         log.status = status
-        log.result_payload = {"choice": payload, "usage": usage}
+        log.result_payload = {
+            "choice": payload,
+            "role": self.LLM_ROLE,
+            "usage": usage,
+            "cost_usd": self.role.cost_usd(usage),
+            "model_returned": model_returned,
+        }
         log.error_message = error
         log.processed_at = datetime.now(timezone.utc)
 
@@ -848,7 +876,7 @@ def _sum_usage(usages: Sequence[dict]) -> Optional[dict]:
     """여러 시도의 토큰을 합산한다. 과금은 시도마다 발생하기 때문이다."""
     if not usages:
         return None
-    keys = ("input_tokens", "output_tokens", "total_tokens")
+    keys = ("input_tokens", "output_tokens", "reasoning_tokens", "cached_tokens", "total_tokens")
     return {
         **{k: sum((u.get(k) or 0) for u in usages) for k in keys},
         "attempts": len(usages),
@@ -856,14 +884,11 @@ def _sum_usage(usages: Sequence[dict]) -> Optional[dict]:
 
 
 def _extract_usage(response) -> Optional[dict]:
-    usage = getattr(response, "usage", None)
+    """llm_roles.extract_usage 에 total_tokens 를 더한다 (run_token_total 이 그 값을 합산한다)."""
+    usage = extract_usage(response)
     if usage is None:
         return None
-    return {
-        "input_tokens": getattr(usage, "input_tokens", None),
-        "output_tokens": getattr(usage, "output_tokens", None),
-        "total_tokens": getattr(usage, "total_tokens", None),
-    }
+    return {**usage, "total_tokens": getattr(response.usage, "total_tokens", None)}
 
 
 def _first_refusal(response) -> Optional[str]:

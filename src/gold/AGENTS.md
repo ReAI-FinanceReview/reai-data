@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-10T00:00:00Z -->
 
 # src/gold
 
@@ -19,8 +19,9 @@ backend.
 | `skip.py` | `AnalysisSkipped(reason)` and the reason codes `empty` / `non_korean` / `no_aspect` (issue #94). Dependency-free so the orchestrator can catch it without importing analyzer modules eagerly |
 | `embedding_generator.py` | `GoldEmbeddingGenerator`: vectorizes `reviews_preprocessed.refined_text` into `review_embeddings` (default model `text-embedding-3-small`) |
 | `absa_analyzer.py` | `GoldABSAAnalyzer`: keyword/sentiment/category extraction into `review_aspects`. `S_final = 0.5 + (S_base − 0.5) × W_adv` (an adverb scales the distance from neutral, so `너무 느려요` is more negative than `느려요` and a neutral keyword stays 0.5), negation flips to `1.0 - S_final`, range 0.0–1.0. Category resolution is rule-based first, then embedding cosine similarity ≥ 0.8, else unclassified. Extraction runs Okt nouns and appends the predicate step's keywords (Okt stems, `안`/`못` + function verb, `잘 쓰고 있` phrase), skipping keywords the nouns already gave. Only when nouns yield nothing does it fall back to the surface dictionary (leftmost-longest match), then to the predicate step alone. `process()` raises `AnalysisSkipped` for empty, Hangul-free, or aspect-less text |
-| `action_analyzer.py` | `GoldActionAnalyzer`: `is_attention_required` rules (rating ≥ 4 with sentiment < 0.4, or rating ≤ 2 with sentiment > 0.6) and `is_action_required` via Snorkel-style labeling functions + a majority vote written in plain Python (the `snorkel` package is not a dependency), plus a one-sentence LLM summary into `review_action_analysis` |
-| `dept_assigner.py` | Department assignment (issue #40): `expand_org_path()` plus two interchangeable `Assigner` implementations — keyword-intersection rules and an LLM assigner (Structured Outputs, `temperature=0`) — both emitting the shared `Assignment` type |
+| `action_analyzer.py` | `GoldActionAnalyzer`: `is_attention_required` rules (rating ≥ 4 with sentiment < 0.4, or rating ≤ 2 with sentiment > 0.6) and `is_action_required` via Snorkel-style labeling functions + a majority vote written in plain Python (the `snorkel` package is not a dependency), plus a one-sentence LLM summary into `review_action_analysis`: `responses.create` with the `summary` role (`SUMMARY_INSTRUCTIONS` as instructions, the review as input). Each call writes one `review_llm_analysis_logs` row whose `result_payload` is the cost ledger `{summary, role, usage{input_tokens, output_tokens, reasoning_tokens, cached_tokens}, cost_usd, model_returned}`; an answer without output text is `FAILED` with `error_message = empty_output` (usage kept, it was billed) and leaves `review_summary` NULL, as does a disabled or failing call (its `error_message` is the last error's class and message, e.g. the API's reason for a rejected parameter), while the review still becomes `ANALYZED` |
+| `dept_assigner.py` | Department assignment (issue #40): `expand_org_path()` plus two interchangeable `Assigner` implementations — keyword-intersection rules and an LLM assigner (Structured Outputs through `responses.parse`, the `dept_assign` role, no sampling field) — both emitting the shared `Assignment` type. The LLM log's `result_payload` is `{choice, role, usage (plus total_tokens and attempts), cost_usd, model_returned}`; its `params` are the request params without `model` plus `retrieval_top_k` (the candidate retriever's, not a sampling field) and `candidates` |
+| `llm_roles.py` | The LLM role config (S0): `load_role(role)` reads `llm.roles.<role>` from `config/crawler_config.yml` (`provider` must be `openai`, `reasoning_effort`, `max_output_tokens`), applies the env override (`MODEL_ENV`: `DEPT_ASSIGN_MODEL` for `dept_assign`), refuses a resolved model that `banned_prefix(model, llm.banned_model_prefixes)` matches (the id is lower-cased, cut to what follows its last `/` and stripped of a leading `ft:` first), and resolves and validates the model's `llm.prices` entry once into `LLMRole.price` (exactly `input`, `cached_input`, `output`, each a non-negative number; `None` for a model without a price). Every failure is a `ValueError` naming the role, a missing or unreadable file, section or key included, so the two callers disable the LLM call instead of failing their step; `resolve_model(role)` is its model. `request_params(role)` is the only source of the model arguments sent (`model`, `reasoning.effort`, `max_output_tokens`, `store: false` because the Responses API stores responses by default and the old Chat Completions call did not; never `temperature` / `top_p` / `top_k`); `extract_usage(response)` and `LLMRole.cost_usd(usage)` (prices per 1M tokens; cached input at its own price, reasoning tokens already inside `output_tokens`; `None` without a price) build the log ledger without re-reading the YAML after a billed call. `cost_usd(model, usage)` is the same validation and arithmetic for callers without a role |
 | `assigner_ids.py` | The `ASSIGNER_RULE` / `ASSIGNER_LLM` discriminator constants and `KNOWN_ASSIGNERS`. `reviews_assigned` is unique on `(review_id, assigner)` so rule and LLM results coexist for comparison |
 | `dept_eval.py` | Label-based evaluation harness: `load_labels()`, `match_kind()`, `evaluate()`, `format_report()`. Scores stored assignments against a human-labeled CSV |
 | `aggregator.py` | `GoldAggregator.run(target_date, retention_days=14)`, `run_range(start_date, end_date)`, `run_all()`. UPSERTs `fact_service_review_daily`, `fact_service_aspect_daily`, `fact_category_radar_scores`, `srv_daily_review_list` |
@@ -90,6 +91,14 @@ None.
   (`먹통` in `먹통입니다 저장 버튼이 안 눌려`, wrongly), while adjacency cannot read `오류가 안 나요`
   at all. Phrase keywords in `_PHRASE_KEYWORDS` carry their own polarity and are never flipped.
 - Embedding and LLM summary calls require a live `OPENAI_API_KEY`.
+- LLM models are chosen in `llm.roles` (`config/crawler_config.yml`), never in code: a string
+  constant in `src/`, `scripts/` or `dags/` that `banned_prefix` matches fails
+  `tests/unit/test_no_banned_model_literals.py`,
+  and a banned resolved model (config or `DEPT_ASSIGN_MODEL`) is refused at start-up. The refusal
+  disables the call rather than raising: the summary is skipped (NULL, which the post-aggregate
+  `summary_null_rate` warning surfaces) and every LLM assignment is recorded as failed, which
+  `run_dept_assign` tolerates with a warning while `llm` is not the production assigner. Send
+  request arguments only through `request_params`; no sampling field on any provider (#17′).
 - Department assignment is **not** inside `GoldOrchestrator`. It is its own pipeline step
   (`run_dept_assign` / `scripts/assign_dept.py`) that reads `ANALYZED` rows and must leave
   `processing_status` at `ANALYZED`. The mart queries in `aggregator.py` select `ANALYZED`, so
@@ -101,7 +110,9 @@ None.
 PYTHONPATH=. uv run pytest \
   tests/unit/test_gold_orchestrator.py tests/integration/test_gold_orchestrator_integration.py \
   tests/unit/test_gold_absa_analyzer.py tests/integration/test_gold_absa_analyzer_integration.py \
-  tests/unit/test_gold_action_analyzer.py tests/unit/test_gold_embedding_generator.py \
+  tests/unit/test_gold_action_analyzer.py tests/integration/test_gold_action_analyzer_integration.py \
+  tests/unit/test_gold_llm_roles.py tests/unit/test_no_banned_model_literals.py \
+  tests/unit/test_gold_embedding_generator.py \
   tests/integration/test_gold_embedding_generator_integration.py tests/unit/test_gold_aggregator.py \
   tests/unit/test_gold_dept_assigner.py tests/integration/test_gold_dept_assigner_integration.py \
   tests/unit/test_backend_datamart_contract.py \

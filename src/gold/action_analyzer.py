@@ -14,7 +14,8 @@ LLM으로 1문장 요약을 생성하여 review_action_analysis에 적재.
         LF_low_rating     : rating <= 2
 
     review_summary (LLM):
-        OpenAI gpt-4o-mini로 1문장 추출적 요약
+        llm.roles.summary 모델(OpenAI Responses API)로 1문장 추출적 요약.
+        샘플링 값(temperature 등)은 보내지 않는다(#17′).
 
 Usage (standalone):
     analyzer = GoldActionAnalyzer()
@@ -52,6 +53,7 @@ try:
 except ImportError:
     pass
 
+from src.gold.llm_roles import extract_usage, load_role, request_params
 from src.models.enums import AnalysisStatusType, ProcessingStatusType
 from src.models.llm_analysis_log import LLMAnalysisLog
 from src.models.review_action_analysis import ReviewActionAnalysis
@@ -74,6 +76,12 @@ _BUG_KEYWORDS = {
     "먹통", "충돌", "다운됨", "다운돼", "다운되었",
 }
 _REQUEST_KEYWORDS = {"해달라", "고쳐줘", "개선해", "부탁", "요청", "수정해", "바꿔줘", "추가해"}
+
+# LLM 요약 지시문. 리뷰 본문은 지시문과 분리해 input 으로 보낸다.
+SUMMARY_INSTRUCTIONS = (
+    "다음 금융 앱 리뷰를 한국어 1문장으로 요약하세요. "
+    "리뷰에 있는 단어와 문구만 사용하여 작성하고, 마침표로 끝내세요."
+)
 
 # ──────────────────────────────────────────────
 # Labeling Functions
@@ -137,13 +145,15 @@ class GoldActionAnalyzer:
     Orchestrator 단일 건 처리와 standalone 배치 처리 모두 지원.
     """
 
-    _LLM_MODEL = "gpt-4o-mini"
+    _LLM_ROLE = "summary"
     _MAX_RETRIES = 3
     _RETRY_BACKOFF = 2.0
 
     def __init__(self, config_path: str = "config/crawler_config.yml"):
         self.logger = get_logger(__name__)
         self.db_connector = DatabaseConnector(config_path)
+        self._config_path = config_path
+        self._role = None
         self._llm = self._init_llm_client()
 
     # ──────────────────────────────────────────
@@ -283,55 +293,65 @@ class GoldActionAnalyzer:
     def _generate_summary(
         self, session, review_id: UUID, text: str
     ) -> Optional[str]:
-        """OpenAI로 1문장 요약 생성 + LLM 로그 기록."""
+        """OpenAI Responses API로 1문장 요약 생성 + LLM 로그 기록.
+
+        로그 result_payload 는 비용 원장이다: {summary, role, usage, cost_usd, model_returned}.
+        출력 텍스트가 없는 응답도 과금되므로 같은 모양으로 남기고 FAILED(empty_output)로 둔다.
+        끝내 실패하면 error_message 에 마지막 오류의 클래스와 메시지를 남긴다(거부된 인자의 사유).
+        """
         if not self._llm:
             return None
 
-        prompt = (
-            "다음 금융 앱 리뷰를 한국어 1문장으로 요약하세요. "
-            "리뷰에 있는 단어와 문구만 사용하여 작성하고, 마침표로 끝내세요.\n\n"
-            f"리뷰: {text[:500]}"
-        )
-
+        params = request_params(self._role)
         log = LLMAnalysisLog(
             source_table="review_action_analysis",
             source_record_id=str(review_id),
-            model_name=self._LLM_MODEL,
-            params=json.dumps({"max_tokens": 100, "temperature": 0.3}),
+            model_name=self._role.model,
+            params=json.dumps({k: v for k, v in params.items() if k != "model"}),
             status=AnalysisStatusType.PROCESSING,
         )
         session.add(log)
         session.flush()  # log.id 확보
 
         summary: Optional[str] = None
+        last_error: Optional[str] = None
         for attempt in range(1, self._MAX_RETRIES + 1):
             try:
-                resp = self._llm.chat.completions.create(
-                    model=self._LLM_MODEL,
-                    messages=[{"role": "user", "content": prompt}],
-                    max_tokens=100,
-                    temperature=0.3,
+                resp = self._llm.responses.create(
+                    **params,
+                    instructions=SUMMARY_INSTRUCTIONS,
+                    input=f"리뷰: {text[:500]}",
                 )
-                if not resp.choices:
-                    self.logger.error(f"[{review_id}] LLM 응답에 choices 없음")
-                    log.status = AnalysisStatusType.FAILED
-                    log.error_message = "empty choices in API response"
-                    log.processed_at = datetime.now(timezone.utc)
-                    break
-                summary = resp.choices[0].message.content.strip()
-                log.status = AnalysisStatusType.SUCCESS
-                log.result_payload = {"summary": summary}
+                usage = extract_usage(resp)
+                output = (resp.output_text or "").strip()
+                log.result_payload = {
+                    "summary": output or None,
+                    "role": self._LLM_ROLE,
+                    "usage": usage,
+                    "cost_usd": self._role.cost_usd(usage),
+                    "model_returned": getattr(resp, "model", None),
+                }
                 log.processed_at = datetime.now(timezone.utc)
+                if not output:
+                    self.logger.error(f"[{review_id}] LLM 응답에 출력 텍스트 없음")
+                    log.status = AnalysisStatusType.FAILED
+                    log.error_message = "empty_output"
+                    break
+                summary = output
+                log.status = AnalysisStatusType.SUCCESS
                 break
             except RateLimitError as exc:
+                last_error = f"{type(exc).__name__}: {exc}"
                 self.logger.warning(
                     f"[{review_id}] LLM RateLimit (시도 {attempt}): {exc}"
                 )
             except APIError as exc:
+                last_error = f"{type(exc).__name__}: {exc}"
                 self.logger.error(f"[{review_id}] LLM APIError (시도 {attempt}): {exc}")
                 if getattr(exc, "status_code", None) and exc.status_code < 500:
                     break
             except Exception as exc:
+                last_error = f"{type(exc).__name__}: {exc}"
                 self.logger.error(f"[{review_id}] LLM 오류 (시도 {attempt}): {exc}")
                 break
 
@@ -341,7 +361,7 @@ class GoldActionAnalyzer:
         if summary is None:
             log.status = AnalysisStatusType.FAILED
             if not log.error_message:
-                log.error_message = "max retries exceeded"
+                log.error_message = last_error or "max retries exceeded"
             log.processed_at = datetime.now(timezone.utc)
 
         return summary
@@ -381,6 +401,11 @@ class GoldActionAnalyzer:
         return [row.review_id for row in q.all()]
 
     def _init_llm_client(self):
+        try:
+            self._role = load_role(self._LLM_ROLE, self._config_path)
+        except ValueError as exc:
+            self.logger.error(f"LLM summary 비활성화: {exc}")
+            return None
         if not OPENAI_AVAILABLE:
             self.logger.warning("openai 패키지 없음 — LLM summary 비활성화")
             return None

@@ -1,0 +1,24 @@
+Source note for llm_openai_responses_summary.json (S0; JSON cannot hold comments, so the note lives here)
+
+STATUS: LIVE CAPTURE 2026-12-11, model_returned gpt-6-luna
+
+What it is
+- One OpenAI Responses API "response" object, the body the openai_api_server fixture in
+  tests/conftest.py replays for POST /v1/responses.
+- The raw body of one live gpt-6-luna response to the summary role (reasoning effort "none",
+  max_output_tokens 300, store false, no sampling field sent), written by
+  scripts/llm_smoke.py --role summary --save-fixture. No headers; the script refuses to save a
+  body that contains the key.
+- It answers the synthetic sentence in scripts/llm_smoke.py, so it holds no review text. The
+  response and message ids are not retrievable (store false) and are no credential.
+- The fields the API sets on its own (temperature, top_p, prompt_cache_retention, ...) are the
+  server's defaults, not values the request sent.
+- It passes Response.model_validate (strict) under the installed SDK (openai 2.29.0).
+
+How to re-capture
+- The user runs scripts/llm_smoke.py --role summary --save-fixture with this JSON's path,
+  with REAI_LIVE_LLM=1 and only OPENAI_API_KEY exported (paid, < $0.01; the exact command is in
+  the S0 PR). It overwrites this JSON with the raw body of one live response.
+- Then change STATUS above to "LIVE CAPTURE <date>, model_returned <value>" and rerun
+  tests/integration/test_gold_action_analyzer_integration.py, which reads its expected summary,
+  usage and model from the JSON rather than from constants.
