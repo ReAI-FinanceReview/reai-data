@@ -5,6 +5,7 @@ Issue #14: Implement Review Data Cleansing Pipeline (Bronze to Silver)
 """
 from collections import defaultdict
 from datetime import date as DateType
+from functools import lru_cache
 import json
 from pathlib import Path
 import re
@@ -136,6 +137,86 @@ _PROFANITY_BOUNDARIES = {
 _PROFANITY_TAG = re.compile(r'\[[A-Z_]+\]')
 
 
+def _load_profanity_rules(path: str):
+    """비속어 사전을 (정규식, 그룹 번호순 태그) 로 읽는다. 항목이 없으면 (None, [])."""
+    with open(path, 'r', encoding='utf-8') as f:
+        data = json.load(f)
+    # dict 형식: {"비속어": "[CATEGORY]" 또는 {"category": ..., "match": ...}, ...}
+    # list 형식: ["비속어", ...] — 하위 호환으로 [SLANG] 사용
+    if not isinstance(data, dict):
+        data = {word: '[SLANG]' for word in data}
+    alternatives = []
+    # 사전을 잘못 고치면 조용히 다르게 정제하지 않고 적재 때 실패한다.
+    for word, value in data.items():
+        if not word:
+            raise ValueError('profanity entry must not be empty')
+        if isinstance(value, str):
+            category, match = value, 'substring'
+        elif isinstance(value, dict) and value.keys() == {'category', 'match'}:
+            category, match = value['category'], value['match']
+        else:
+            raise ValueError(
+                f'profanity entry {word!r}: value must be a tag or an object with exactly '
+                f'"category" and "match", got {value!r}'
+            )
+        if not isinstance(category, str) or not _PROFANITY_TAG.fullmatch(category):
+            raise ValueError(
+                f'profanity entry {word!r}: tag {category!r} is not shaped like [UPPER_CASE]'
+            )
+        if match not in _PROFANITY_BOUNDARIES:
+            raise ValueError(f'profanity entry {word!r}: unknown match mode {match!r}')
+        before, after = _PROFANITY_BOUNDARIES[match]
+        alternatives.append((word, before + re.escape(word) + after, category))
+    if not alternatives:
+        return None, []
+    # 한 위치에서는 가장 긴 항목이 먼저 맞도록 길이 내림차순으로 엮는다.
+    alternatives.sort(key=lambda item: len(item[0]), reverse=True)
+    # 항목마다 그룹을 하나 두고, 맞은 그룹 번호로 태그를 찾는다. 대소문자를 무시하면
+    # 맞은 원문('aſs')이 항목('ass')과 달라 원문으로는 태그를 찾을 수 없다.
+    regex = re.compile(
+        '|'.join(f'({pattern})' for _, pattern, _ in alternatives), re.IGNORECASE
+    )
+    return regex, [category for _, _, category in alternatives]
+
+
+def _apply_profanity_rules(text: str, pattern, tags) -> str:
+    if pattern is None:
+        return text
+    return pattern.sub(lambda m: tags[m.lastindex - 1], text)
+
+
+# =========================================================
+# Silver 두 갈래 텍스트 (재설계 S1, 요구 #8 #9 #10)
+# =========================================================
+
+# model_input_text / display_text 를 만든 빌더의 판. 두 빌더나 그들이 읽는 사전
+# (PROFANITY_PATH)을 바꾸면 결과가 달라지므로 이 값을 올린다. 그러면 백필
+# (src/processing/silver_backfill.py)이 이전 판 행을 다시 만들고, Gold v2 분석 키의
+# 접미사(s<판>)도 바뀐다. 파이프라인, 백필, Gold v2 가 모두 이 상수 하나를 쓴다.
+SILVER_VERSION = '1'
+
+
+def build_model_input_text(raw: str) -> str:
+    """외부 LLM 에 보낼 텍스트: 유니코드 정규화와 PII 마스킹만 하고 앞뒤 공백을 걷는다.
+
+    ReviewCleaner.clean() 과 달리 특수문자, 이모지, 반복 문자, 동의어를 건드리지 않는다
+    (예: '1~2번', '23:55분', '로그인(인증)', 'ㅋㅋㅋㅋ' 가 그대로 남는다). 비속어도 가리지 않는다.
+    빈 텍스트나 공백뿐인 텍스트는 '' 이 된다.
+    """
+    return mask_pii(normalize_unicode(raw or '')).strip()
+
+
+@lru_cache(maxsize=None)
+def _cached_profanity_rules(profanity_path: str):
+    return _load_profanity_rules(profanity_path)
+
+
+def build_display_text(model_input_text: str, profanity_path: str = PROFANITY_PATH) -> str:
+    """표시용 텍스트: model_input_text 의 비속어를 ReviewCleaner 와 같은 사전·경계 모드(#92)로 가린다."""
+    pattern, tags = _cached_profanity_rules(profanity_path)
+    return _apply_profanity_rules(model_input_text, pattern, tags)
+
+
 # =========================================================
 # ReviewCleaner: 8-step 정제 파이프라인 클래스
 # =========================================================
@@ -150,7 +231,7 @@ class ReviewCleaner:
 
     def __init__(self, synonyms_path: str, profanity_path: str):
         self._synonym_processor = self._load_synonyms(synonyms_path)
-        self._profanity_pattern, self._profanity_tags = self._load_profanity(profanity_path)
+        self._profanity_pattern, self._profanity_tags = _load_profanity_rules(profanity_path)
 
     def _load_synonyms(self, path: str) -> KeywordProcessor:
         processor = KeywordProcessor()
@@ -161,50 +242,8 @@ class ReviewCleaner:
             processor.add_keyword(wrong, correct)
         return processor
 
-    def _load_profanity(self, path: str):
-        with open(path, 'r', encoding='utf-8') as f:
-            data = json.load(f)
-        # dict 형식: {"비속어": "[CATEGORY]" 또는 {"category": ..., "match": ...}, ...}
-        # list 형식: ["비속어", ...] — 하위 호환으로 [SLANG] 사용
-        if not isinstance(data, dict):
-            data = {word: '[SLANG]' for word in data}
-        alternatives = []
-        # 사전을 잘못 고치면 조용히 다르게 정제하지 않고 적재 때 실패한다.
-        for word, value in data.items():
-            if not word:
-                raise ValueError('profanity entry must not be empty')
-            if isinstance(value, str):
-                category, match = value, 'substring'
-            elif isinstance(value, dict) and value.keys() == {'category', 'match'}:
-                category, match = value['category'], value['match']
-            else:
-                raise ValueError(
-                    f'profanity entry {word!r}: value must be a tag or an object with exactly '
-                    f'"category" and "match", got {value!r}'
-                )
-            if not isinstance(category, str) or not _PROFANITY_TAG.fullmatch(category):
-                raise ValueError(
-                    f'profanity entry {word!r}: tag {category!r} is not shaped like [UPPER_CASE]'
-                )
-            if match not in _PROFANITY_BOUNDARIES:
-                raise ValueError(f'profanity entry {word!r}: unknown match mode {match!r}')
-            before, after = _PROFANITY_BOUNDARIES[match]
-            alternatives.append((word, before + re.escape(word) + after, category))
-        if not alternatives:
-            return None, []
-        # 한 위치에서는 가장 긴 항목이 먼저 맞도록 길이 내림차순으로 엮는다.
-        alternatives.sort(key=lambda item: len(item[0]), reverse=True)
-        # 항목마다 그룹을 하나 두고, 맞은 그룹 번호로 태그를 찾는다. 대소문자를 무시하면
-        # 맞은 원문('aſs')이 항목('ass')과 달라 원문으로는 태그를 찾을 수 없다.
-        regex = re.compile(
-            '|'.join(f'({pattern})' for _, pattern, _ in alternatives), re.IGNORECASE
-        )
-        return regex, [category for _, _, category in alternatives]
-
     def _mask_profanity(self, text: str) -> str:
-        if self._profanity_pattern is None:
-            return text
-        return self._profanity_pattern.sub(lambda m: self._profanity_tags[m.lastindex - 1], text)
+        return _apply_profanity_rules(text, self._profanity_pattern, self._profanity_tags)
 
     def clean(self, text: str) -> str:
         """텍스트에 전체 정제 파이프라인을 적용한다."""
