@@ -1,4 +1,4 @@
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-10T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-11T00:00:00Z -->
 
 # reai-data
 
@@ -21,7 +21,7 @@ Parquet, while state, index, and analytics tables live in PostgreSQL (pgvector).
 | `alembic.ini` | Alembic config (`script_location = alembic`, `prepend_sys_path = .`, UTC) |
 | `docker-compose.yml` | Local infra: PostgreSQL `pgvector/pgvector:pg17`, MinIO, bucket bootstrap; ports and env setup are in `docs/local-development.md` |
 | `docker-compose.test.yml` | Test infra: `test-postgres` on `${TEST_POSTGRES_PORT:-5433}`/testdb, `test-minio` on 9002/9003 |
-| `.env.example` | Full environment template (DATABASE_URL, MINIO_*, OPENAI_API_KEY, ENABLE_PARQUET_WRITE) |
+| `.env.example` | Every environment variable the code, scripts, DAG, Compose files and tests read, most of them commented out with their default; `tests/unit/test_env_templates.py` keeps it complete |
 | `.env.local.example` | Minimal local-stack env matching `docker-compose.yml` |
 | `reai.vuerd.json` | ERD source (vuerd format) for the physical schema |
 | `.gitignore` | Ignores `.env`, `data/`, `logs/` among others, and blanket-ignores `*.md` and `*.sql` (see below); re-includes `scripts/lib/`, which the packaging rule `lib/` would drop, and the Markdown in `work/`, `mockup/` and `KB/` |
@@ -60,7 +60,8 @@ Parquet, while state, index, and analytics tables live in PostgreSQL (pgvector).
   (or add a negation) and confirm with `git status` before committing. The same holds for a new
   ADR in `docs/adr/`; Markdown under `work/`, `mockup/` and `KB/` is negated and needs no `-f`.
 - Never read or write `.env`; use `.env.example` / `.env.local.example` as the source of truth for
-  which variables exist.
+  which variables exist. Code that reads a new variable adds it to `.env.example` in the same change
+  (`tests/unit/test_env_templates.py` fails otherwise).
 - `OPENAI_API_KEY` is needed by the Gold analyze step (embedding generation fails without it,
   `src/gold/embedding_generator.py:155-158`; the action-analysis LLM summary is skipped) and by the
   `llm` department assigner (`src/gold/dept_assigner.py:611-614`). Crawl, load, cleanse, and

@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-12-08T00:00:00Z | Updated: 2026-12-10T00:00:00Z -->
+<!-- Generated: 2026-12-08T00:00:00Z | Updated: 2026-12-11T00:00:00Z -->
 
 # tests/unit
 
@@ -49,6 +49,7 @@ test database; the docstrings of both halves name each other.
 | `test_bootstrap_db.py` / `test_alembic_config.py` / `test_local_dev_setup.py` / `test_ci_workflows.py` | Bootstrap, migration config, compose files, and GitHub workflow contract |
 | `test_airflow_dag_validation_wiring.py` / `test_airflow_readiness_docs.py` | DAG wiring and readiness-doc contract |
 | `test_enums.py` | Central ENUM definitions |
+| `test_env_templates.py` | Environment templates (issue #176): every variable that Python code under `src/`, `scripts/`, `dags/`, `alembic/` and `tests/` reads (through a literal, a module or class constant, or a module-level dict) and every `${VAR}` in the Compose files is in `.env.example`; every template variable is read somewhere; `.env.local.example` uses only names from `.env.example`; a read whose name cannot be resolved fails until it is listed in `DYNAMIC_READS`. Exceptions live in `NOT_IN_TEMPLATE` and `READ_BY_LIBRARY`, each with its reason |
 | `test_agents_docs.py` | Guards for the AGENTS.md tree: ignore rules, headers, parent links, citation line ranges, and per-directory coverage |
 
 ## For AI Agents
