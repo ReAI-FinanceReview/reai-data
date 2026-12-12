@@ -32,8 +32,9 @@ def test_extract_nouns_returns_nng_and_nnp_in_order(text, expected):
 def test_extract_nouns_keeps_the_text_as_written():
     # 띄어쓰기를 고치면 '대학생 선교회' 처럼 붙을 수 있는 자리도 원문의 공백대로 나눈다.
     assert extract_nouns('대학 생선 교회에서') == ['대학', '생선', '교회']
-    # 오타 교정을 하지 않는다: '외않됀대' 를 '왜 안 된대' 로 고치지 않는다.
-    assert '왜' not in extract_nouns('외않됀대?')
+    # 오타 교정을 하지 않는다: '이채' 를 '이체' 로 고치지 않는다.
+    # kiwipiepy 0.25.1 의 tokenize(typos='basic') 는 여기서 ['계좌', '이체'] 를 낸다.
+    assert extract_nouns('계좌이채 해야하는데') == ['계좌', '이채']
     # 돌려준 명사는 모두 원문에 그 모양 그대로 있다.
     text = '앱이꺼져요업데이트좀해주세요 로그인이 자꾸 풀려서 계좌이체를 못 하겠어요'
     nouns = extract_nouns(text)
