@@ -62,12 +62,12 @@ If the stack mounts volumes on `logs/` or `data/`, they must stay writable by UI
 group 0. It should not mount a folder over `${AIRFLOW_HOME}/dags`, which would hide the DAG the
 image ships.
 
-### The DAG still needs the Airflow 3 migration
+### The DAG
 
-The DAG is written for Airflow 2. On the image's Airflow 3 it does not parse: `DAG()` rejects
-`schedule_interval` (`TypeError: DAG.__init__() got an unexpected keyword argument
-'schedule_interval'`, checked on Airflow 3.4.1). The migration is issue #147; the image only
-ships the file.
+The DAG uses the Airflow 3 API (#147) and parses on the image's Airflow 3.4.1 with no import error
+and no warning. Its schedule is an explicit `CronDataIntervalTimetable`, so the stack does not
+need `AIRFLOW__SCHEDULER__CREATE_CRON_DATA_INTERVALS`. A manual run must set its logical date
+(the CLI's `-l`, or the UI form's field, which starts at the current time); see `dags/AGENTS.md`.
 
 ## Building
 
@@ -119,6 +119,11 @@ docker run --rm --network none reai-data:<tag> bash -c \
   'cd $PROJECT_ROOT && PYTHONPATH=. $PYTHON_BIN -m src.pipeline.cli --help'
 docker run --rm --network none reai-data:<tag> bash -c \
   'cd $PROJECT_ROOT && for s in run_pipeline assign_dept backfill_app_version bootstrap_db check_play_contract cleanse_reviews crawl_reviews eval_assignment llm_smoke; do PYTHONPATH=. $PYTHON_BIN scripts/$s.py --help >/dev/null && echo "ok $s"; done'
+
+# the shipped DAG parses: prints `No data found` and exits 0, or lists the import errors and
+# exits 1 (the metadata DB is the image's own SQLite file, gone with --rm)
+docker run --rm --network none reai-data:<tag> bash -c \
+  'airflow db migrate >/dev/null && airflow dags reserialize >/dev/null && airflow dags list-import-errors'
 
 # Airflow works and its environment stays apart from the project's
 docker run --rm --network none reai-data:<tag> bash -c \
