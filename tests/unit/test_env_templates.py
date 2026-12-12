@@ -36,7 +36,7 @@ FULL_TEMPLATE = ".env.example"
 LOCAL_TEMPLATE = ".env.local.example"
 TESTS_DOC = "tests/AGENTS.md"
 TESTS_DOC_SECTION = "### Test environment variables"
-SKIPPED_DIRS = {"node_modules", "__pycache__"}  # hidden directories (.venv, .git) are skipped too
+SKIPPED_DIRS = {"node_modules", "__pycache__"}  # also hidden ones (.venv, .git) and any holding pyvenv.cfg
 COMPOSE_FILES = ("docker-compose*.yml", "docker-compose*.yaml", "compose*.yml", "compose*.yaml")
 CONFIG_DIR = "config"
 
@@ -64,8 +64,8 @@ DYNAMIC_READS: dict[str, tuple[str, ...]] = {
 READ_CALLS = {"os.getenv", "os.environ.get", "os.environ.setdefault", "os.environ.pop"}
 ENVIRON_WRITES = {"update", "clear"}
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
-SCOPES = FUNCTIONS + (ast.Lambda, ast.ClassDef)
-NEW_SCOPE_EXPRESSIONS = (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+SCOPES = FUNCTIONS + COMPREHENSIONS + (ast.Lambda, ast.ClassDef)
 TEMPLATE_LINE = re.compile(r"^\s*#?\s*([A-Z][A-Z0-9_]*)=")
 TESTS_DOC_ROW = re.compile(r"^\|\s*([A-Z][A-Z0-9_]*)\s*\|")  # no backticks: AGENTS.md checks those as file names
 COMPOSE_VAR = re.compile(r"(?<!\$)\$(?:\{([A-Z_][A-Z0-9_]*)|([A-Z_][A-Z0-9_]*))")
@@ -74,7 +74,10 @@ CONFIG_VAR = re.compile(r"\$\{([A-Z_][A-Z0-9_]*)")
 
 def _walk_files(root, patterns):
     for folder, dirs, files in os.walk(root):
-        dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in SKIPPED_DIRS)
+        dirs[:] = sorted(
+            d for d in dirs
+            if not d.startswith(".") and d not in SKIPPED_DIRS and not (Path(folder) / d / "pyvenv.cfg").exists()
+        )
         for name in sorted(files):
             if any(fnmatch.fnmatch(name, pattern) for pattern in patterns):
                 yield Path(folder) / name
@@ -91,6 +94,11 @@ def _bindings(scope):
     def bind(name, value=None):
         found.setdefault(name, []).append(value)
 
+    if isinstance(scope, COMPREHENSIONS):
+        for generator in scope.generators:
+            for name in _bound_names(generator.target):
+                bind(name)
+        return found
     if isinstance(scope, FUNCTIONS + (ast.Lambda,)):
         args = scope.args
         for arg in args.posonlyargs + args.args + args.kwonlyargs + [args.vararg, args.kwarg]:
@@ -117,7 +125,7 @@ def _bindings(scope):
         elif isinstance(node, FUNCTIONS + (ast.ClassDef,)):
             bind(node.name)
             continue  # its body is its own scope
-        if not isinstance(node, NEW_SCOPE_EXPRESSIONS):
+        if not isinstance(node, COMPREHENSIONS + (ast.Lambda,)):
             stack.extend(ast.iter_child_nodes(node))
     return found
 
@@ -129,15 +137,19 @@ class _Module:
         self.tree = tree
         self.parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
         self.classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
-        self.aliases = {}
+        targets = {}
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     if alias.name == "os" or alias.name.startswith("os."):
-                        self.aliases[alias.asname or "os"] = "os"
+                        targets.setdefault(alias.asname or "os", set()).add("os")
             elif isinstance(node, ast.ImportFrom) and node.module == "os":
                 for alias in node.names:
-                    self.aliases[alias.asname or alias.name] = f"os.{alias.name}"
+                    targets.setdefault(alias.asname or alias.name, set()).add(f"os.{alias.name}")
+        # A name imported from os as two different things (in different scopes) is not followed;
+        # every use of it is reported instead.
+        self.aliases = {name: next(iter(found)) for name, found in targets.items() if len(found) == 1}
+        self.ambiguous = {name for name, found in targets.items() if len(found) > 1}
         self._bindings = {}
 
     def canonical(self, node):
@@ -238,6 +250,12 @@ class _Module:
                 use = self.environ_use(node)
                 if use is not None:
                     found.append((node, use[0]))
+            elif isinstance(node, (ast.Name, ast.Attribute)) and self.canonical(node) == "os.getenv":
+                call = self.parents.get(node)
+                if not (isinstance(call, ast.Call) and call.func is node):
+                    found.append((node, None))  # getenv handed on, e.g. get = os.getenv
+            elif isinstance(node, ast.Name) and node.id in self.ambiguous and isinstance(node.ctx, ast.Load):
+                found.append((node, None))
         return sorted(found, key=lambda item: (item[0].lineno, item[0].col_offset))
 
     def environ_use(self, node):
@@ -460,6 +478,7 @@ def test_the_scan_reports_reads_it_cannot_resolve(tmp_path):
     _, unresolved, _ = _scan_source(
         tmp_path,
         "import os\n"
+        "from os import environ as read\n"
         'KEY = "DATABASE_URL"\n'
         'TWICE = "A"\n'
         'TWICE = "B"\n'
@@ -467,25 +486,35 @@ def test_the_scan_reports_reads_it_cannot_resolve(tmp_path):
         "    return os.getenv(KEY)\n"
         "def foreign(cfg):\n"
         "    return os.getenv(cfg.KEY)\n"
+        "def other():\n"
+        "    from os import getenv as read\n"
         "os.getenv(compute())\n"
         "os.getenv(TWICE)\n"
         "os.getenv()\n"
         "for name in os.environ:\n"
         "    pass\n"
         "items = os.environ.items()\n"
-        "alias = os.environ\n",
+        "alias = os.environ\n"
+        'values = [os.getenv(KEY) for KEY in ("SHADOWED_BY_THE_LOOP",)]\n'
+        "get = os.getenv\n"
+        'read.get("THROUGH_AN_AMBIGUOUS_ALIAS")\n',
     )
 
     assert unresolved == [
-        "src/sample.py:6 in shadowed",
-        "src/sample.py:8 in foreign",
-        "src/sample.py:9 in <module>",
-        "src/sample.py:10 in <module>",
-        "src/sample.py:11 in <module>",
-        "src/sample.py:12 in <module>",
-        "src/sample.py:14 in <module>",
-        "src/sample.py:15 in <module>",
+        "src/sample.py:7 in shadowed",
+        "src/sample.py:9 in foreign",
+        *(f"src/sample.py:{line} in <module>" for line in (12, 13, 14, 15, 17, 18, 19, 20, 21)),
     ]
+
+
+def test_the_scan_skips_virtual_environments(tmp_path):
+    (tmp_path / "env" / "lib").mkdir(parents=True)
+    (tmp_path / "env" / "pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
+    (tmp_path / "env" / "lib" / "vendor.py").write_text('import os\nos.getenv("IN_A_VENV")\n', encoding="utf-8")
+
+    reads, unresolved, _ = _scan_source(tmp_path, 'import os\nos.getenv("IN_SOURCE")\n')
+
+    assert (set(reads), unresolved) == ({"IN_SOURCE"}, [])
 
 
 def test_dynamic_reads_resolve_a_computed_read_by_its_function(tmp_path):
