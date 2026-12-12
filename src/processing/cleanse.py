@@ -190,8 +190,9 @@ def _apply_profanity_rules(text: str, pattern, tags) -> str:
 # Silver 두 갈래 텍스트 (재설계 S1, 요구 #8 #9 #10)
 # =========================================================
 
-# model_input_text / display_text 를 만든 빌더의 판. 두 빌더나 그들이 읽는 사전
-# (PROFANITY_PATH)을 바꾸면 결과가 달라지므로 이 값을 올린다. 그러면 백필
+# model_input_text / display_text 를 만든 빌더의 판. 두 빌더, 키워드 정규화
+# (src/processing/morph.py 의 normalize_keyword)나 그들이 읽는 사전(PROFANITY_PATH,
+# SYNONYMS_PATH)을 바꾸면 결과가 달라지므로 이 값을 올린다. 그러면 백필
 # (src/processing/silver_backfill.py)이 이전 판 행을 다시 만들고, Gold v2 분석 키의
 # 접미사(s<판>)도 바뀐다. 파이프라인, 백필, Gold v2 가 모두 이 상수 하나를 쓴다.
 SILVER_VERSION = '1'
