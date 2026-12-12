@@ -115,7 +115,7 @@ the same for `tests/integration`; `python -m` puts the repo root on `sys.path`, 
 no `PYTHONPATH=.` prefix and also run under `cmd.exe`), so a failed `integration` line next to a passing `unit`
 line points at the environment (no test database, wrong port) rather than the code; the runner
 prints the last 20 lines of the failed run. Leave `TEST_DATABASE_URL` unset for the Docker test
-database. The compose port binding (`docker-compose.test.yml:10`) and the fallback URL in
+database. The compose port binding (`docker-compose.test.yml:13`) and the fallback URL in
 `test_db_url` both read `TEST_POSTGRES_PORT` (default 5433), so if that port is taken, export
 `TEST_POSTGRES_PORT` once for both commands rather than editing a URL. Set `TEST_DATABASE_URL` only
 to target a different database; it takes precedence.
@@ -123,17 +123,18 @@ to target a different database; it takes precedence.
 `tests/unit` touches no database and no object storage: it passes with `TEST_DATABASE_URL` pointed at
 an unreachable address and `TEST_OCI_BUCKET` unset. Without `TEST_OCI_BUCKET` the object storage
 tests in `tests/integration` skip with the reason. Without the test database, the tests in
-`tests/integration` that need it error or fail, except the two bootstrap tests named below, which
-skip; `integration/test_pipeline_integration.py`
-also skips unless `DATABASE_URL` is set, and then calls `run_preprocess` on that database rather
+`tests/integration` that need it error: `test_db_url` cannot read the server's reset marker, and a
+skip there would make a session with no database look green. `integration/test_pipeline_integration.py`
+skips unless `DATABASE_URL` is set, and then calls `run_preprocess` on that database rather
 than the test one.
 
 Markers: `slow`, `integration`, `requires_db`. The folder, not a marker, decides where a test runs;
 `requires_db` is not applied to every test that uses the database fixtures, so use `tests/unit`
 rather than `-m "not requires_db"` for a database-free run. Two tests in
 `tests/integration/test_bootstrap_db_integration.py` (`test_required_seed_files_are_reexecution_safe` and
-`test_bootstrap_explicit_database_url_controls_alembic_when_env_differs`) run `DROP SCHEMA public CASCADE` on whatever database
-`test_db_url` reaches; pointed at an unreachable address they skip.
+`test_bootstrap_explicit_database_url_controls_alembic_when_env_differs`) run `DROP SCHEMA public CASCADE` without
+`test_db_schema`; like every test that uses the database, they reach the server only after `test_db_url`
+has found `reai-test` on it.
 
 ### Test environment variables
 Only tests and `docker-compose.test.yml` read these, so they are not in `.env.example`. Export them
@@ -149,7 +150,7 @@ a variable this table lacks, or when a row here is read by no test.
 
 | Variable | Default | Read by |
 |----------|---------|---------|
-| TEST_DATABASE_URL | built from `TEST_POSTGRES_PORT`: `postgresql://testuser:testpass@localhost:5433/testdb` | `test_db_url` in `conftest.py`. It must name a database used only for tests: the session drops its `public` schema |
+| TEST_DATABASE_URL | built from `TEST_POSTGRES_PORT`: `postgresql://testuser:testpass@localhost:5433/testdb` | `test_db_url` in `conftest.py`. It must name a database used only for tests: the session drops its `public` schema. `test_db_url` reads the server's `cluster_name` before it hands out the URL and stops unless it is `reai-test` (`docs/local-development.md`, "Database reset marker") |
 | TEST_POSTGRES_PORT | 5433 | `docker-compose.test.yml` (host port of `test-postgres`) and the fallback URL in `test_db_url` |
 | TEST_OCI_BUCKET | unset: the object storage tests skip with the reason (an empty value skips too) | `oci_dev_storage` in `conftest.py`. Name the OCI dev bucket, never the production one: the fixture fails on a bucket whose versioning is not `Disabled`. It authenticates with the VM's instance principal, so run these tests outside the Claude Code sandbox (`../docs/oci-object-storage.md`) |
 | NO_PROXY | the process value | the local-server fixtures in `conftest.py` add `127.0.0.1` and `localhost` so their requests skip a proxy |

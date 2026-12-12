@@ -33,7 +33,7 @@ None.
   new base revision id, is done only before the production database exists, and is a change of its
   own with a `pg_dump --schema-only` comparison as evidence (`docs/schema-management.md`, "Future
   schema changes").
-- The bootstrap load order is fixed in `src/bootstrap_db.py:20` (`SQL_FILE_ORDER`) because of FK
+- The bootstrap load order is fixed in `src/bootstrap_db.py:22` (`SQL_FILE_ORDER`) because of FK
   parentage: `app_service` → `apps` → `app_metadata`. Adding a seed file means updating that tuple
   and, if the row count matters, `build_verification_queries()` (expects 39 / 65 / 61). A new
   `.sql` file is ignored by the blanket `*.sql` rule: add a `!<name>.sql` negation like the existing

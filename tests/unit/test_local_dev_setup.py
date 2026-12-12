@@ -5,6 +5,13 @@ import yaml
 from dotenv.main import DotEnv
 from sqlalchemy.engine import make_url
 
+from src.utils.reset_guard import (
+    BOOTSTRAP_CLUSTER_NAMES,
+    DEV_CLUSTER_NAME,
+    TEST_CLUSTER_NAME,
+    TEST_CLUSTER_NAMES,
+)
+
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -63,6 +70,23 @@ def test_compose_files_declare_postgres_and_no_object_storage_server():
     assert set(compose["volumes"]) == {"postgres-data"}
     assert set(test_compose["services"]) == {"test-postgres"}
     assert set(test_compose["volumes"]) == {"test-postgres-data-pg17"}
+
+
+def test_compose_files_start_postgres_with_the_reset_marker():
+    """bootstrap and the test fixtures drop the public schema only on a server whose cluster_name
+    is in src/utils/reset_guard.py (#113); the compose files are where that name is set."""
+    compose = load_compose()
+    test_compose = yaml.safe_load((ROOT / "docker-compose.test.yml").read_text())
+
+    assert compose["services"]["postgres"]["command"] == [
+        "postgres", "-c", f"cluster_name={DEV_CLUSTER_NAME}"
+    ]
+    assert test_compose["services"]["test-postgres"]["command"] == [
+        "postgres", "-c", f"cluster_name={TEST_CLUSTER_NAME}"
+    ]
+    # The test session never accepts the dev stack, whose database holds development data.
+    assert TEST_CLUSTER_NAMES == {TEST_CLUSTER_NAME}
+    assert BOOTSTRAP_CLUSTER_NAMES == {DEV_CLUSTER_NAME, TEST_CLUSTER_NAME}
 
 
 def test_postgres_port_is_exposed_for_host_use():

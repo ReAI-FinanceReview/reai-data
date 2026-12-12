@@ -14,6 +14,8 @@ from dotenv import load_dotenv
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL, Engine, make_url
 
+from src.utils.reset_guard import BOOTSTRAP_CLUSTER_NAMES, ResetTargetError, require_reset_target
+
 
 ALEMBIC_BASELINE_REVISION = "20261212_0000"
 
@@ -115,7 +117,8 @@ def validate_published_port(url: URL, published_port: str | None) -> None:
             f"{published_port!r} says the compose stack publishes elsewhere. Keep one "
             f"{POSTGRES_PORT_ENV} line in .env, above DATABASE_URL, and derive the URL "
             "port from it (see .env.local.example). To target another database on "
-            "purpose, pass --database-url."
+            "purpose, pass --database-url; its server must still carry an allowed "
+            "cluster_name (src/utils/reset_guard.py)."
         )
 
 
@@ -129,6 +132,13 @@ def reset_public_schema(engine: Engine) -> None:
     raw_conn = engine.raw_connection()
     try:
         cursor = raw_conn.cursor()
+        # The server itself, not the settings that named it, decides whether its schema may go (#113).
+        try:
+            require_reset_target(
+                cursor, BOOTSTRAP_CLUSTER_NAMES, engine.url.render_as_string(hide_password=True)
+            )
+        except ResetTargetError as exc:
+            raise BootstrapError(str(exc)) from None
         cursor.execute("DROP SCHEMA IF EXISTS public CASCADE;")
         cursor.execute("CREATE SCHEMA public;")
         raw_conn.commit()

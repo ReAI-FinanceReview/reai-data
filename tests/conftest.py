@@ -47,6 +47,7 @@ from src.models.review_master_index import ReviewMasterIndex
 from src.models.ingestion_batch import IngestionBatch
 from src.models.enums import PlatformType, ProcessingStatusType, IngestionBatchStatusType
 from src.schemas.parquet.app_review import AppReviewSchema
+from src.utils.reset_guard import TEST_CLUSTER_NAMES, require_reset_target
 
 
 # ========================================
@@ -68,10 +69,27 @@ def test_db_url() -> str:
     Note: Tests require a real PostgreSQL database (not SQLite).
     testdb는 프로덕션 DB(postgres)와 완전히 분리된 전용 테스트 DB여야 한다.
     DROP SCHEMA public CASCADE가 실행되므로 절대 프로덕션 DB를 가리켜선 안 된다.
+    모든 DB fixture 가 이 fixture 에서 시작하므로, URL 을 넘기기 전에 서버의 cluster_name 이
+    reai-test 인지 여기서 한 번 확인하고 아니면 멈춘다 (#113). test_db_schema 를 거치지 않고
+    bootstrap 을 부르거나 DATABASE_URL 로 단계를 돌리는 시험도 그래서 그 서버에 닿지 못한다.
+    서버에 접속하지 못하면 skip 이 아니라 오류다. skip 이면 DB 가 꺼진 세션이 통과로 보인다.
     """
     test_postgres_port = os.getenv("TEST_POSTGRES_PORT", "5433")
     default_url = f"postgresql://testuser:testpass@localhost:{test_postgres_port}/testdb"
-    return os.getenv("TEST_DATABASE_URL", default_url)
+    url = os.getenv("TEST_DATABASE_URL", default_url)
+
+    engine = create_engine(url, poolclass=NullPool)
+    try:
+        raw_conn = engine.raw_connection()
+        try:
+            require_reset_target(
+                raw_conn.cursor(), TEST_CLUSTER_NAMES, engine.url.render_as_string(hide_password=True)
+            )
+        finally:
+            raw_conn.close()
+    finally:
+        engine.dispose()
+    return url
 
 
 @pytest.fixture(scope="session")
@@ -175,6 +193,11 @@ def test_db_schema(test_db_engine, test_db_url):
     raw_conn = test_db_engine.raw_connection()
     try:
         cursor = raw_conn.cursor()
+        # test_db_url already checked this server; checking again on the connection that drops
+        # the schema keeps the check and the DROP on the same server (#113).
+        require_reset_target(
+            cursor, TEST_CLUSTER_NAMES, test_db_engine.url.render_as_string(hide_password=True)
+        )
         cursor.execute("DROP SCHEMA public CASCADE;")
         cursor.execute("CREATE SCHEMA public;")
         cursor.execute(sql_filtered)
