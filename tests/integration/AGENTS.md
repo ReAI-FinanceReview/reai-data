@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-12-08T00:00:00Z | Updated: 2026-12-11T00:00:00Z -->
+<!-- Generated: 2026-12-08T00:00:00Z | Updated: 2026-12-12T00:00:00Z -->
 
 # tests/integration
 
@@ -45,7 +45,7 @@ their unit halves are gone; the names keep the suffix.
 | `test_pipeline_cli_validation.py` | `--target-date` validation |
 | `test_pipeline_integration.py` | Preprocess smoke run; skipped unless `DATABASE_URL` is set, and then it runs on that database, not the test one |
 | `test_llm_smoke_cli_integration.py` | `scripts/llm_smoke.py` `run_smoke` against the local Responses API server with a dummy key: the request per role (effort, output cap, no sampling field, structured output for `dept_assign`), the report, the raw body saved as the fixture, a body holding the key not saved, an empty answer and a rejected parameter as exit 1 |
-| `test_bootstrap_db_integration.py` | Bootstrap against the test database: the seed files are safe to re-run, the seeded open links match the crawl id files, an explicit database URL wins over the environment for Alembic, migrations leave earlier loggers enabled |
+| `test_bootstrap_db_integration.py` | Bootstrap against the test database: the seed files are safe to re-run, the seeded open links match the crawl id files, an explicit database URL wins over the environment for Alembic, migrations leave earlier loggers enabled; the reset marker (#113): the test server carries `reai-test`, the guard refuses a name outside its allowlist, and bootstrap stops before `DROP SCHEMA` when the server's name is not allowed |
 
 ## For AI Agents
 

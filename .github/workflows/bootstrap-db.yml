@@ -18,6 +18,9 @@ jobs:
     services:
       postgres:
         image: pgvector/pgvector:pg17@sha256:494dff7e67e7bc2c826b94c331364978d145ebb86fd338154138b084223b7f67
+        # Reset marker (#113): bootstrap and the test fixtures here drop the public schema, and
+        # they do so only on a server whose cluster_name is in src/utils/reset_guard.py.
+        command: postgres -c cluster_name=reai-test
         env:
           POSTGRES_DB: reai
           POSTGRES_USER: reai

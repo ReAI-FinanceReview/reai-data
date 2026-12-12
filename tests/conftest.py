@@ -47,6 +47,7 @@ from src.models.review_master_index import ReviewMasterIndex
 from src.models.ingestion_batch import IngestionBatch
 from src.models.enums import PlatformType, ProcessingStatusType, IngestionBatchStatusType
 from src.schemas.parquet.app_review import AppReviewSchema
+from src.utils.reset_guard import TEST_CLUSTER_NAMES, require_reset_target
 
 
 # ========================================
@@ -68,6 +69,7 @@ def test_db_url() -> str:
     Note: Tests require a real PostgreSQL database (not SQLite).
     testdb는 프로덕션 DB(postgres)와 완전히 분리된 전용 테스트 DB여야 한다.
     DROP SCHEMA public CASCADE가 실행되므로 절대 프로덕션 DB를 가리켜선 안 된다.
+    test_db_schema 는 DROP 전에 서버의 cluster_name 이 reai-test 인지 확인하고 아니면 멈춘다 (#113).
     """
     test_postgres_port = os.getenv("TEST_POSTGRES_PORT", "5433")
     default_url = f"postgresql://testuser:testpass@localhost:{test_postgres_port}/testdb"
@@ -175,6 +177,10 @@ def test_db_schema(test_db_engine, test_db_url):
     raw_conn = test_db_engine.raw_connection()
     try:
         cursor = raw_conn.cursor()
+        # Only a server started as a test stack may lose its public schema (#113).
+        require_reset_target(
+            cursor, TEST_CLUSTER_NAMES, test_db_engine.url.render_as_string(hide_password=True)
+        )
         cursor.execute("DROP SCHEMA public CASCADE;")
         cursor.execute("CREATE SCHEMA public;")
         cursor.execute(sql_filtered)

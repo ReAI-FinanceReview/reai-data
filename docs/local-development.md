@@ -88,13 +88,46 @@ PYTHONPATH=. uv run python scripts/bootstrap_db.py
 
 This command is intentionally local-development oriented:
 
-- it resets the `public` schema
+- it resets the `public` schema, after checking that the server carries an allowed reset marker (below)
 - reapplies the immutable `schema_v4.sql` Alembic baseline
 - stamps the Alembic baseline revision and applies migrations to `head`
 - loads required reference seed data from `app_service_data.sql`, `apps_data.sql`, and `app_metadata_data.sql`
 - verifies the expected seed counts before returning success
 
 Schema migration commands and reference-data ownership are documented in `docs/schema-management.md`.
+
+### Database reset marker
+
+`scripts/bootstrap_db.py` and the test session both open with `DROP SCHEMA public CASCADE`. Before
+that statement they read `SHOW cluster_name` on the same connection and stop unless the server
+carries a reset marker (#113, `src/utils/reset_guard.py`):
+
+| Server | `cluster_name` | Bootstrap | Test session |
+|---|---|---|---|
+| `docker-compose.yml` (`postgres`) | `reai-dev` | allowed | refused: it holds development data |
+| `docker-compose.test.yml` (`test-postgres`), the CI service | `reai-test` | allowed | allowed |
+| anything else, including a server with no `cluster_name` | | refused | refused |
+
+The check looks at the server, not at the settings that named it, so it also catches a
+`DATABASE_URL` that points somewhere else because `POSTGRES_PORT` was set only on a command line or
+in another shell, or because an older `.env` hardcodes 5432. `--database-url` does not skip it.
+`cluster_name` can only be set when the server starts, so a session cannot change it.
+
+A container created before #113 has no `cluster_name` and is refused. Recreate it once; the named
+volume keeps its data:
+
+```bash
+docker compose up -d postgres                                   # Compose sees the new command and recreates the container
+docker compose exec postgres psql -U reai -d reai -c 'SHOW cluster_name'                  # reai-dev
+docker compose -f docker-compose.test.yml up -d test-postgres
+docker compose -f docker-compose.test.yml exec test-postgres psql -U testuser -d testdb -c 'SHOW cluster_name'   # reai-test
+```
+
+A test container started with `docker run` needs the marker on its command line, for example
+`docker run -d -p 127.0.0.1:5436:5432 -e POSTGRES_USER=testuser -e POSTGRES_PASSWORD=testpass -e POSTGRES_DB=testdb pgvector/pgvector:pg17 postgres -c cluster_name=reai-test`.
+A PostgreSQL outside Docker that you mean to use as a throwaway dev database is marked with
+`ALTER SYSTEM SET cluster_name = 'reai-dev';` and a restart. Never mark a server whose data you
+want to keep.
 
 ## Run the minimum ETL flow
 

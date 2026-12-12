@@ -1,6 +1,9 @@
 services:
   test-postgres:
     image: pgvector/pgvector:pg17
+    # Reset marker (#113): the test fixtures drop the public schema only on a server whose
+    # cluster_name is reai-test (src/utils/reset_guard.py).
+    command: ["postgres", "-c", "cluster_name=reai-test"]
     environment:
       POSTGRES_DB: testdb
       POSTGRES_USER: testuser

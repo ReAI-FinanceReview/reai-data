@@ -6,6 +6,8 @@ from pathlib import Path
 
 import yaml
 
+from src.utils.reset_guard import TEST_CLUSTER_NAME
+
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -37,6 +39,8 @@ def test_ci_bootstrap_workflow_runs_against_pgvector_postgres():
         "POSTGRES_INITDB_ARGS": "-E UTF8 --locale=C",
     }
     assert "pg_isready -U reai -d reai" in postgres["options"]
+    # bootstrap and the test fixtures in this job drop the public schema only on a marked server (#113).
+    assert postgres["command"] == f"postgres -c cluster_name={TEST_CLUSTER_NAME}"
 
 
 def test_ci_bootstrap_workflow_documents_reproducible_commands():

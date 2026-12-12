@@ -2,6 +2,9 @@ services:
   postgres:
     image: pgvector/pgvector:pg17
     container_name: reai-local-postgres
+    # Reset marker (#113): bootstrap drops the public schema only on a server whose cluster_name
+    # is in src/utils/reset_guard.py's allowlist. A container created without it must be recreated.
+    command: ["postgres", "-c", "cluster_name=reai-dev"]
     environment:
       POSTGRES_DB: reai
       POSTGRES_USER: reai

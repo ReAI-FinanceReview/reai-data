@@ -17,6 +17,13 @@ from src.bootstrap_db import (
     get_bootstrap_sql_paths,
     is_local_database_url,
 )
+from src.utils.reset_guard import (
+    DEV_CLUSTER_NAME,
+    TEST_CLUSTER_NAME,
+    TEST_CLUSTER_NAMES,
+    ResetTargetError,
+    require_reset_target,
+)
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -47,6 +54,9 @@ def _reset_schema(test_db_engine) -> None:
     raw_conn = test_db_engine.raw_connection()
     try:
         cursor = raw_conn.cursor()
+        require_reset_target(
+            cursor, TEST_CLUSTER_NAMES, test_db_engine.url.render_as_string(hide_password=True)
+        )
         cursor.execute("DROP SCHEMA IF EXISTS public CASCADE;")
         cursor.execute("CREATE SCHEMA public;")
         cursor.execute(_schema_sql_for_test())
@@ -219,3 +229,61 @@ def test_migrations_leave_loggers_made_before_them_enabled(test_db_schema, caplo
     assert [r.getMessage() for r in caplog.records if r.name == COLLECTED_LOGGER.name] == [
         "after the migrations"
     ]
+
+
+# ─────────────────────────────────────────────
+# Reset marker (#113): the server, not the settings, decides whether its schema may go
+# ─────────────────────────────────────────────
+
+def _cluster_name(test_db_engine) -> str:
+    with test_db_engine.connect() as conn:
+        return conn.execute(text("SHOW cluster_name")).scalar_one()
+
+
+@pytest.mark.requires_db
+def test_the_test_database_is_started_with_the_test_marker(test_db_schema, test_db_engine):
+    """docker-compose.test.yml and the CI service start PostgreSQL with this name; a test server
+    without it never got this far, because test_db_schema refuses to drop its schema."""
+    assert _cluster_name(test_db_engine) == TEST_CLUSTER_NAME
+
+
+@pytest.mark.requires_db
+def test_reset_guard_refuses_a_server_whose_marker_is_not_allowed(test_db_schema, test_db_engine):
+    raw_conn = test_db_engine.raw_connection()
+    try:
+        cursor = raw_conn.cursor()
+        require_reset_target(cursor, TEST_CLUSTER_NAMES, "the test database")  # allowed: no error
+
+        with pytest.raises(ResetTargetError) as exc_info:
+            require_reset_target(cursor, frozenset({DEV_CLUSTER_NAME}), "the test database")
+    finally:
+        raw_conn.close()
+
+    message = str(exc_info.value)
+    assert f"cluster_name is {TEST_CLUSTER_NAME!r}" in message
+    assert f"not one of {[DEV_CLUSTER_NAME]}" in message
+    assert "docs/local-development.md" in message
+
+
+@pytest.mark.requires_db
+def test_bootstrap_refuses_before_dropping_anything(
+    monkeypatch, test_db_schema, test_db_engine, test_db_url
+):
+    """With the test server's name left out of bootstrap's allowlist, bootstrap must stop before
+    DROP SCHEMA: the session schema is still there afterwards."""
+    if not is_local_database_url(make_url(test_db_url)):
+        pytest.skip("bootstrap safety test requires a local PostgreSQL target")
+    monkeypatch.setattr(bootstrap_module, "BOOTSTRAP_CLUSTER_NAMES", frozenset({DEV_CLUSTER_NAME}))
+
+    try:
+        with pytest.raises(bootstrap_module.BootstrapError, match=f"cluster_name is {TEST_CLUSTER_NAME!r}"):
+            bootstrap_module.bootstrap_database(test_db_url, stdout=lambda message: None)
+
+        with test_db_engine.connect() as conn:
+            assert conn.execute(text("SELECT to_regclass('public.review_master_index')")).scalar_one()
+            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+    finally:
+        with test_db_engine.connect() as conn:
+            dropped = conn.execute(text("SELECT to_regclass('public.review_master_index')")).scalar_one() is None
+        if dropped:  # a broken guard must not take the rest of the session with it
+            _reset_schema(test_db_engine)

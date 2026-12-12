@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-11T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-12T00:00:00Z -->
 
 # src/utils
 
@@ -15,6 +15,7 @@ stay domain-agnostic so stage code can depend on them without coupling.
 | `logger.py` | Singleton `Logger` loading `config/logging_config.yml`; creates `logs/{crawler,error,debug}` and falls back to `basicConfig` if the YAML fails. Public entry: `get_logger(name)` |
 | `db_connector.py` | `DatabaseConnector(config_path)` — builds the SQLAlchemy engine from `DATABASE_URL`, exposes `get_session()`, `get_autocommit_connection()`, `create_tables(base)` |
 | `oci_storage_client.py` | `OCIStorageClient` (OCI Python SDK, instance principal): `list_objects` (every page, `LIST_PAGE_SIZE` per call), `get_parquet`, `put_parquet` (Snappy, overwrites), `delete_object` (404 for a missing object). Bucket from `OCI_BUCKET`, optional key prefix from `OCI_OBJECT_PREFIX`; the namespace is read with `GetNamespace`. Setup and policy: `docs/oci-object-storage.md` |
+| `reset_guard.py` | Reset marker (#113): `require_reset_target(cursor, allowed, target)` reads `SHOW cluster_name` on the cursor that is about to run `DROP SCHEMA` and raises `ResetTargetError` unless it is in `allowed`. `DEV_CLUSTER_NAME` (`reai-dev`, `docker-compose.yml`) and `TEST_CLUSTER_NAME` (`reai-test`, `docker-compose.test.yml` and the CI service); `BOOTSTRAP_CLUSTER_NAMES` holds both, `TEST_CLUSTER_NAMES` only the test name. Used by `src/bootstrap_db.py`, `tests/conftest.py` and the bootstrap integration tests |
 | `parquet_writer.py` | `ParquetWriter`: `write_batch`, `write_single`, `append_to_partition`, `list_partitions`, `get_partition_stats`, plus `read_parquet_to_schemas()` for reading back into Pydantic models |
 | `path_resolver.py` | `PathResolver` with `${VARIABLE}` substitution over `config/paths.yml`; helpers `get_resolver()`, `resolve_path()`, `get_medallion_paths()` |
 | `file_manager.py` | Local filesystem helper (`ensure_directories`, `get_output_path`, `save_reviews`, `backup_file`, `list_files`, `cleanup_old_files`) for the legacy CSV output path |

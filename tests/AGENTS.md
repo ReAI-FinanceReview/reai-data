@@ -115,7 +115,7 @@ the same for `tests/integration`; `python -m` puts the repo root on `sys.path`, 
 no `PYTHONPATH=.` prefix and also run under `cmd.exe`), so a failed `integration` line next to a passing `unit`
 line points at the environment (no test database, wrong port) rather than the code; the runner
 prints the last 20 lines of the failed run. Leave `TEST_DATABASE_URL` unset for the Docker test
-database. The compose port binding (`docker-compose.test.yml:10`) and the fallback URL in
+database. The compose port binding (`docker-compose.test.yml:13`) and the fallback URL in
 `test_db_url` both read `TEST_POSTGRES_PORT` (default 5433), so if that port is taken, export
 `TEST_POSTGRES_PORT` once for both commands rather than editing a URL. Set `TEST_DATABASE_URL` only
 to target a different database; it takes precedence.
@@ -149,7 +149,7 @@ a variable this table lacks, or when a row here is read by no test.
 
 | Variable | Default | Read by |
 |----------|---------|---------|
-| TEST_DATABASE_URL | built from `TEST_POSTGRES_PORT`: `postgresql://testuser:testpass@localhost:5433/testdb` | `test_db_url` in `conftest.py`. It must name a database used only for tests: the session drops its `public` schema |
+| TEST_DATABASE_URL | built from `TEST_POSTGRES_PORT`: `postgresql://testuser:testpass@localhost:5433/testdb` | `test_db_url` in `conftest.py`. It must name a database used only for tests: the session drops its `public` schema, and refuses to unless the server's `cluster_name` is `reai-test` (`docs/local-development.md`, "Database reset marker") |
 | TEST_POSTGRES_PORT | 5433 | `docker-compose.test.yml` (host port of `test-postgres`) and the fallback URL in `test_db_url` |
 | TEST_OCI_BUCKET | unset: the object storage tests skip with the reason (an empty value skips too) | `oci_dev_storage` in `conftest.py`. Name the OCI dev bucket, never the production one: the fixture fails on a bucket whose versioning is not `Disabled`. It authenticates with the VM's instance principal, so run these tests outside the Claude Code sandbox (`../docs/oci-object-storage.md`) |
 | NO_PROXY | the process value | the local-server fixtures in `conftest.py` add `127.0.0.1` and `localhost` so their requests skip a proxy |
