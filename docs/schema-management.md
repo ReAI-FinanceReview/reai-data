@@ -71,7 +71,7 @@ The bootstrap command resets the local `public` schema, applies `sql/schema_v4.s
 
 ## Future schema changes
 
-New schema changes should be made as Alembic revisions instead of direct edits to `sql/schema_v4.sql`. The one exception is freezing the baseline again (as #178 did): a change of its own, reviewed with the `pg_dump --schema-only` comparison above as its evidence.
+New schema changes should be made as Alembic revisions instead of direct edits to `sql/schema_v4.sql`. The one exception is freezing the baseline again, as #178 did, and only when all of these hold: it uses a new base revision id, so a database at the old ids fails loudly instead of passing as the new base; it happens before the production database exists (after that, every change is an ordinary revision); and it is a change of its own, reviewed with the `pg_dump --schema-only` comparison above as its evidence. `tests/unit/test_alembic_config.py` pins the SHA-256 of the baseline SQL, so an edit to it shows up in review as a changed constant.
 
 Use this workflow:
 

@@ -1,5 +1,6 @@
 from pathlib import Path
 import configparser
+import hashlib
 import re
 import tomllib
 
@@ -12,6 +13,10 @@ BASELINE_FILE_STEM = f"{ALEMBIC_BASELINE_REVISION}_schema_baseline"
 # Storage the project no longer uses (#149 moved object storage to OCI). The baseline must not
 # describe it (#178).
 RETIRED_STORAGE = re.compile(r"\b(?:MinIO|S3|NAS)\b|s3://", re.IGNORECASE)
+# The frozen baseline. An edit to it changes this digest; re-freezing it is allowed only under a new
+# base revision id before the production database exists (docs/schema-management.md, "Future schema
+# changes"), so a new digest always comes with a new id and shows up in review.
+BASELINE_SQL_SHA256 = "114860d378ccaa52a69bc7ef1d918dfff157d3934a56f1b4e579ee2aa5dc0233"
 
 
 def test_alembic_dependency_is_declared():
@@ -62,6 +67,12 @@ def test_baseline_sql_snapshot_matches_schema_v4():
     schema_v4 = ROOT / "sql" / "schema_v4.sql"
 
     assert baseline_sql.read_text() == schema_v4.read_text()
+
+
+def test_baseline_sql_is_frozen():
+    digest = hashlib.sha256((VERSIONS / f"{BASELINE_FILE_STEM}.sql").read_bytes()).hexdigest()
+
+    assert digest == BASELINE_SQL_SHA256
 
 
 def test_baseline_names_no_retired_storage():

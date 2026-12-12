@@ -23,7 +23,9 @@ None.
 
 ### Working In This Directory
 - The baseline pair is frozen. Do not edit either file — a change would desynchronize databases
-  already stamped at `20261212_0000`.
+  already stamped at `20261212_0000`. A squash replaces the pair with a new base revision id instead,
+  and only before the production database exists (`docs/schema-management.md`, "Future schema
+  changes"); `tests/unit/test_alembic_config.py` pins the SQL file's SHA-256.
 - Numbering continues at `0004` after the squash. A database that still records `20260430_0001`,
   `20260813_0002` or `20261125_0003` is moved with `alembic stamp --purge 20261212_0000` after the
   schema comparison in `docs/schema-management.md` ("Moving a database from the old chain").

@@ -29,8 +29,10 @@ None.
 ### Working In This Directory
 - **Do not edit `schema_v4.sql`.** It is the frozen Alembic baseline; its byte-content is mirrored
   in `alembic/versions/20261212_0000_schema_baseline.sql`. New DDL goes into a fresh Alembic
-  revision (`docs/schema-management.md`). Freezing the baseline again (a squash, like #178) is a
-  change of its own with a `pg_dump --schema-only` comparison as evidence.
+  revision (`docs/schema-management.md`). Freezing the baseline again (a squash, like #178) needs a
+  new base revision id, is done only before the production database exists, and is a change of its
+  own with a `pg_dump --schema-only` comparison as evidence (`docs/schema-management.md`, "Future
+  schema changes").
 - The bootstrap load order is fixed in `src/bootstrap_db.py:20` (`SQL_FILE_ORDER`) because of FK
   parentage: `app_service` → `apps` → `app_metadata`. Adding a seed file means updating that tuple
   and, if the row count matters, `build_verification_queries()` (expects 39 / 65 / 61). A new

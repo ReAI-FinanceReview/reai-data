@@ -52,7 +52,9 @@ Parquet, while state, index, and analytics tables live in PostgreSQL (pgvector).
 - Run everything from the repo root with `PYTHONPATH=.` and `uv run` — `src.*` imports assume the
   root is on `sys.path` (`scripts/*.py` insert it themselves, the Airflow DAG exports it).
 - `sql/schema_v4.sql` is the **immutable** Alembic baseline. Schema changes go into a new Alembic
-  revision under `alembic/versions/`, never into the baseline file. See `docs/schema-management.md`.
+  revision under `alembic/versions/`, never into the baseline file. See `docs/schema-management.md`,
+  which also defines the one exception (re-freezing the baseline under a new base revision id, before
+  the production database exists; done once in #178).
 - `pyproject.toml` declares `readme = "README.md"`, but no `README.md` exists at the root; packaging
   commands that resolve the readme will fail until one is added.
 - `.gitignore` blanket-ignores `*.md` and `*.sql`. Only `README.md`, `AGENTS.md`, and the SQL file
