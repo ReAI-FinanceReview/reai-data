@@ -553,7 +553,7 @@ def test_template_entries_count_commented_entries_but_not_prose(tmp_path):
         "SET_VALUE=1\n"
         "# OPTIONAL_VALUE=\n"
         "#   INDENTED_OPTIONAL=x\n"
-        "# - prose that mentions MINIO_ENDPOINT=host:9000 inline\n"
+        "# - prose that mentions OCI_BUCKET=reai-dev inline\n"
         "lowercase=1\n"
         "SET_VALUE=2\n",
         encoding="utf-8",

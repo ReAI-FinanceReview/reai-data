@@ -5,7 +5,6 @@ Parquet 파일을 읽고 ReviewMasterIndex에 적재합니다.
 """
 
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Dict, Optional, Set
 from uuid import UUID
 
@@ -14,7 +13,7 @@ from sqlalchemy.exc import PendingRollbackError
 
 from src.utils.db_connector import DatabaseConnector
 from src.utils.logger import get_logger
-from src.utils.minio_client import MinIOClient
+from src.utils.oci_storage_client import OCIStorageClient
 from src.models.app_metadata import AppMetadata
 from src.models.apps import App
 from src.models.ingestion_batch import IngestionBatch
@@ -29,7 +28,7 @@ class BatchLoader:
     def __init__(self, config_path: str = None):
         self.db_connector = DatabaseConnector(config_path or 'config/crawler_config.yml')
         self.logger = get_logger('batch_loader')
-        self._minio = None  # lazy initialization to avoid eager env var requirement
+        self._storage = None  # lazy initialization to avoid eager env var requirement
 
     def load_pending_batches(self, limit: int = 100) -> int:
         """PENDING/FAILED 상태 배치를 순차 적재.
@@ -121,7 +120,7 @@ class BatchLoader:
             f"(retry={batch.retry_count})"
         )
 
-        # 1. Parquet 읽기: 로컬 파일, s3:// URI, MinIO object key를 모두 지원한다.
+        # 1. Parquet 읽기: 로컬 파일과 객체 저장소 object key를 지원한다.
         table = self._read_batch_table(batch.storage_path)
         data_dicts = table.to_pylist()
         records = [AppReviewSchema(**d) for d in data_dicts]
@@ -237,15 +236,9 @@ class BatchLoader:
         return len(master_index_records)
 
     def _read_batch_table(self, storage_path: str):
-        """Read a Parquet batch from local path or MinIO/S3 storage."""
-        if not hasattr(self, "_minio"):
-            self._minio = None
-
-        if storage_path.startswith(("s3://", "minio://")):
-            key = _object_key_from_storage_path(storage_path)
-            if self._minio is None:
-                self._minio = MinIOClient()
-            return self._minio.get_parquet(key)
+        """Read a Parquet batch from a local path or an object storage key."""
+        if not hasattr(self, "_storage"):
+            self._storage = None
 
         from pathlib import Path
         import pyarrow.parquet as pq
@@ -255,9 +248,9 @@ class BatchLoader:
             return pq.read_table(local_path)
         if local_path.is_absolute():
             raise FileNotFoundError(f"Parquet file not found: {storage_path}")
-        if self._minio is None:
-            self._minio = MinIOClient()
-        return self._minio.get_parquet(storage_path)
+        if self._storage is None:
+            self._storage = OCIStorageClient()
+        return self._storage.get_parquet(storage_path)
 
     def _ensure_app_exists(
         self,
@@ -354,18 +347,3 @@ class BatchLoader:
                 platform_type=platform_type
             ).all()
         )
-
-
-def _is_local_storage_path(storage_path: str) -> bool:
-    return "://" not in storage_path or Path(storage_path).is_absolute()
-
-
-def _object_key_from_storage_path(storage_path: str) -> str:
-    if storage_path.startswith("s3://"):
-        path_without_scheme = storage_path.removeprefix("s3://")
-        if "/" not in path_without_scheme:
-            raise ValueError(f"s3 storage path must include bucket and key: {storage_path}")
-        return path_without_scheme.split("/", 1)[1]
-    if storage_path.startswith("minio://"):
-        return storage_path.removeprefix("minio://")
-    return storage_path

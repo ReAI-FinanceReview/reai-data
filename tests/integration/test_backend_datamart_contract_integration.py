@@ -734,7 +734,7 @@ def _insert_readiness_upstream_rows(
                 :reviewed_at,
                 'ANALYZED',
                 :reviewed_at,
-                's3://reai-data/bronze/readiness/review.parquet',
+                'bronze/readiness/review.parquet',
                 0,
                 TRUE,
                 FALSE

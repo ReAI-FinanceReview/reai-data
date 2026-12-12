@@ -18,7 +18,7 @@ from flashtext import KeywordProcessor
 import pyarrow as pa
 
 from src.utils.logger import get_logger
-from src.utils.minio_client import MinIOClient
+from src.utils.oci_storage_client import OCIStorageClient
 
 
 # 정제 사전 경로. 정제기를 구동하는 쪽(scripts/cleanse_reviews.py, 파이프라인
@@ -229,7 +229,7 @@ logger = get_logger(__name__)
 
 
 def load_bronze_parquet(
-    minio: MinIOClient,
+    storage: OCIStorageClient,
     target_date: DateType,
 ) -> List[Dict[str, Any]]:
     """지정 날짜의 Bronze Parquet을 모두 읽어 dict 리스트로 반환한다.
@@ -242,21 +242,21 @@ def load_bronze_parquet(
         f"month={target_date.month:02d}/"
         f"day={target_date.day:02d}/"
     )
-    keys = minio.list_objects(prefix)
+    keys = storage.list_objects(prefix)
     rows: List[Dict[str, Any]] = []
     for key in keys:
-        table = minio.get_parquet(key)
+        table = storage.get_parquet(key)
         rows.extend(table.to_pylist())
     return rows
 
 
 def write_silver_parquet(
-    minio: MinIOClient,
+    storage: OCIStorageClient,
     app_id: str,
     target_date: DateType,
     records: List[Dict[str, Any]],
 ) -> None:
-    """정제된 레코드를 Silver Parquet으로 MinIO에 업로드한다 (overwrite).
+    """정제된 레코드를 Silver Parquet으로 객체 저장소에 업로드한다 (overwrite).
 
     Silver 경로: silver/reviews/app_id={app_id}/dt={YYYY-MM-DD}/refined.parquet
     """
@@ -267,7 +267,7 @@ def write_silver_parquet(
         f"refined.parquet"
     )
     table = pa.Table.from_pylist(records)
-    minio.put_parquet(key, table)
+    storage.put_parquet(key, table)
 
 
 # =========================================================
@@ -288,7 +288,7 @@ class ReviewCleaningPipeline:
     """Bronze → Silver 정제 파이프라인.
 
     Args:
-        minio_client: MinIOClient 인스턴스
+        storage: OCIStorageClient 인스턴스
         db_connector: DatabaseConnector 인스턴스
         synonyms_path: 동의어 사전 JSON 경로
         profanity_path: 비속어 목록 JSON 경로
@@ -296,12 +296,12 @@ class ReviewCleaningPipeline:
 
     def __init__(
         self,
-        minio_client: MinIOClient,
+        storage: OCIStorageClient,
         db_connector,
         synonyms_path: str,
         profanity_path: str,
     ):
-        self.minio = minio_client
+        self.storage = storage
         self.db = db_connector
         self.cleaner = ReviewCleaner(
             synonyms_path=synonyms_path,
@@ -318,7 +318,7 @@ class ReviewCleaningPipeline:
         start = time.time()
         logger.info(f"[CleansePipeline] Start: target_date={target_date}")
 
-        bronze_rows = load_bronze_parquet(self.minio, target_date)
+        bronze_rows = load_bronze_parquet(self.storage, target_date)
         logger.info(f"  Loaded {len(bronze_rows)} rows from Bronze")
         bronze_rows, duplicates_dropped = self._drop_duplicate_bronze_rows(bronze_rows)
 
@@ -362,7 +362,7 @@ class ReviewCleaningPipeline:
             processed += 1
 
         for app_id, records in groups.items():
-            write_silver_parquet(self.minio, app_id, target_date, records)
+            write_silver_parquet(self.storage, app_id, target_date, records)
             logger.info(f"  Wrote {len(records)} rows → Silver (app_id={app_id})")
             self._update_db_status(review_ids_by_app[app_id], preprocessed_records=records)
 

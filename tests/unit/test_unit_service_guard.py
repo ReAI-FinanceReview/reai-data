@@ -37,7 +37,7 @@ def db_session(test_db_url):
 
 
 @pytest.fixture
-def minio_bucket():
+def oci_dev_storage():
     return "unused"
 
 
@@ -62,7 +62,7 @@ def test_indirect(db_session):
     pass
 
 
-def test_storage(minio_bucket):
+def test_storage(oci_dev_storage):
     pass
 
 
@@ -144,7 +144,7 @@ def test_unit_tests_that_reach_a_service_stop_the_run_and_are_named(tmp_path, ex
     expected = {
         "test_direct": "test_db_url",
         "test_indirect": "test_db_url",
-        "test_storage": "minio_bucket",
+        "test_storage": "oci_dev_storage",
         "test_usefixtures": "test_db_url",
         "test_marker": "@pytest.mark.requires_db",
         "test_parametrized": "test_db_url",
@@ -170,7 +170,7 @@ def test_service_tests_under_integration_and_plain_unit_tests_still_run(tmp_path
 
 
                 @pytest.mark.requires_db
-                def test_db(db_session, minio_bucket):
+                def test_db(db_session, oci_dev_storage):
                     pass
             ''',
         },

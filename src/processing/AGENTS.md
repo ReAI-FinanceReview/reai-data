@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-11T00:00:00Z -->
 
 # src/processing
 
@@ -53,14 +53,14 @@ None.
 `tests/unit/test_cleanse.py` and `tests/integration/test_cleanse_integration.py` build temporary
 synonym/profanity JSON files per test, except one unit test that loads the shipped `profanity.json`
 to pin the #92 cases. The duplicate-drop test in the integration half writes Bronze objects to the
-test MinIO (`minio_bucket`) and commits `review_master_index` rows;
+OCI dev bucket (`oci_dev_storage`) and commits `review_master_index` rows;
 `tests/integration/test_crawl_outcome_integration.py` runs the
 same path end to end, cleansing the Bronze partition a retried crawl wrote.
 
 ```bash
 PYTHONPATH=. uv run pytest tests/unit/test_cleanse.py tests/integration/test_cleanse_integration.py -q
 ```
-Database-backed tests need the Docker test database, and the duplicate-drop test the test MinIO;
+Database-backed tests need the Docker test database, and the duplicate-drop test the OCI dev bucket;
 start and connect them as described in `tests/AGENTS.md` (Testing Requirements).
 
 ### Common Patterns
@@ -73,7 +73,7 @@ and DB state so the rule layer stays trivially testable.
 `config/dictionaries/synonyms.json`, `config/dictionaries/profanity.json`,
 `src/models/review_master_index.py`, `src/models/review_preprocessed.py` (ORM; Silver Parquet is
 written from plain dicts, not `src/schemas/parquet/`), `src/models/enums.py`,
-`src/utils/minio_client.py`, `src/utils/logger.py`.
+`src/utils/oci_storage_client.py`, `src/utils/logger.py`.
 
 ### External
 `emoji`, `flashtext`, `pyarrow`, `sqlalchemy` (stdlib `re` / `unicodedata` for the

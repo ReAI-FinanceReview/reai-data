@@ -1,10 +1,10 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-11T00:00:00Z -->
 
 # src/schemas
 
 ## Purpose
-Pydantic validation layer for Parquet payloads on MinIO/NAS. Only Bronze is actually validated:
+Pydantic validation layer for Parquet payloads on OCI Object Storage/NAS. Only Bronze is actually validated:
 the crawlers build `AppReviewSchema` records before writing (`_build_parquet_records` in
 `src/crawlers/appstore_crawler.py` and `src/crawlers/playstore_crawler.py`) and the loader re-validates them on read
 (`src/loaders/batch_loader.py:127`). Silver is written straight from dicts

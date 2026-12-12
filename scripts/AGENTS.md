@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-10T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-11T00:00:00Z -->
 
 # scripts
 
@@ -19,7 +19,7 @@ long-running service yet, so `command=` is empty and `./scripts/start.sh` exits 
 | File | Description |
 |------|-------------|
 | `run_pipeline.py` | Unified entrypoint; delegates to `src.pipeline.cli.main` (`--steps`, `--target-date`, ...) |
-| `crawl_reviews.py` | Crawl step only → Bronze Parquet in MinIO + `ingestion_batch` PENDING rows, via `run_crawl`. `--store appstore\|playstore\|all` (default `all`, the old no-argument behavior: both stores, exit 1 if either failed; choices from `CRAWL_STORE_CHOICES` in `src.crawlers.unified_crawler`), `--config`. Prints the `RunResult` as one JSON line (per-store summary and per-app warnings) and exits `0` on success, `1` on failure; `2` is argparse's usage error. The DAG runs it once per store |
+| `crawl_reviews.py` | Crawl step only → Bronze Parquet in OCI Object Storage + `ingestion_batch` PENDING rows, via `run_crawl`. `--store appstore\|playstore\|all` (default `all`, the old no-argument behavior: both stores, exit 1 if either failed; choices from `CRAWL_STORE_CHOICES` in `src.crawlers.unified_crawler`), `--config`. Prints the `RunResult` as one JSON line (per-store summary and per-app warnings) and exits `0` on success, `1` on failure; `2` is argparse's usage error. The DAG runs it once per store |
 | `load_reviews.py` | Load step only → pending Parquet batches into `review_master_index` (RAW) |
 | `cleanse_reviews.py` | Bronze → Silver cleansing CLI; `--date YYYY-MM-DD`, wires `config/dictionaries/{synonyms,profanity}.json` |
 | `assign_dept.py` | Department assignment step only; `--date YYYY-MM-DD` for one day, `--backfill` for the explicit full sweep, `--assigner rule\|llm`, `--limit` |

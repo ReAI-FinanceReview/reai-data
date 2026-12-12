@@ -2,7 +2,7 @@
 
 The App Store runs over real HTTP against ``appstore_rss_server``. In the step tests Play's app-id
 file is left empty so ``PlayStoreCrawler.run`` raises before any request. The database is the
-real test database; the re-run test also writes to a real MinIO bucket (``minio_bucket``), loads
+real test database; the re-run test also writes to the OCI dev bucket (``oci_dev_storage``), loads
 with the real ``BatchLoader`` and cleanses with the real ``ReviewCleaningPipeline``.
 
 This module holds the tests that need the test database or the test object store; the pure
@@ -87,7 +87,7 @@ def test_pipeline_cli_crawl_step_crawls_both_stores(crawl_config, appstore_rss_s
 
 
 # ========================================
-# C. SAME-DAY RE-RUN: an Airflow retry after the empty-feed cutoff (MinIO + BatchLoader)
+# C. SAME-DAY RE-RUN: an Airflow retry after the empty-feed cutoff (object storage + BatchLoader)
 # ========================================
 
 def _delete_crawled_rows(engine, platform_app_ids, storage_paths):
@@ -109,7 +109,7 @@ def _delete_crawled_rows(engine, platform_app_ids, storage_paths):
 
 @pytest.mark.requires_db
 def test_retried_crawl_after_the_cutoff_persists_both_runs_and_loads_each_review_once(
-    crawl_config, appstore_rss_server, rss_review_entry, minio_bucket, test_db_engine, monkeypatch
+    crawl_config, appstore_rss_server, rss_review_entry, oci_dev_storage, test_db_engine, monkeypatch
 ):
     """Run 1 hits the cutoff but still uploads what it read; the retry, the same day and before any
     load, re-reads those reviews into a second object under new review_ids; the loader stores each
@@ -117,9 +117,8 @@ def test_retried_crawl_after_the_cutoff_persists_both_runs_and_loads_each_review
     from src.loaders.batch_loader import BatchLoader
     from src.processing.cleanse import PROFANITY_PATH, SYNONYMS_PATH, ReviewCleaningPipeline
     from src.utils.db_connector import DatabaseConnector
-    from src.utils.minio_client import MinIOClient
+    from src.utils.oci_storage_client import OCIStorageClient
 
-    s3, bucket = minio_bucket
     monkeypatch.setenv('ENABLE_PARQUET_WRITE', 'true')
     first, last = '8100001', '8100099'
     empty = [f'810001{i}' for i in range(CUTOFF)]
@@ -144,8 +143,7 @@ def test_retried_crawl_after_the_cutoff_persists_both_runs_and_loads_each_review
         # Two objects in the same day partition, told apart by the timestamp and microseconds.
         assert storage_paths[0] != storage_paths[1]
         assert Path(storage_paths[0]).parent == Path(storage_paths[1]).parent
-        keys = {obj['Key'] for obj in s3.list_objects_v2(Bucket=bucket)['Contents']}
-        assert keys == set(storage_paths)
+        assert set(oci_dev_storage.keys()) == set(storage_paths)
         with test_db_engine.connect() as conn:
             batches = conn.execute(
                 text('SELECT storage_path, status::text, record_count FROM ingestion_batch '
@@ -185,9 +183,9 @@ def test_retried_crawl_after_the_cutoff_persists_both_runs_and_loads_each_review
         bronze_date = datetime.strptime(  # bronze/app_reviews/year=YYYY/month=MM/day=DD/<object>
             '/'.join(Path(storage_paths[0]).parts[2:5]), 'year=%Y/month=%m/day=%d'
         ).date()
-        minio = MinIOClient()
+        storage = OCIStorageClient()
         result = ReviewCleaningPipeline(
-            minio_client=minio, db_connector=DatabaseConnector(crawl_config.path),
+            storage=storage, db_connector=DatabaseConnector(crawl_config.path),
             synonyms_path=SYNONYMS_PATH, profanity_path=PROFANITY_PATH,
         ).run(target_date=bronze_date)
 
@@ -210,11 +208,11 @@ def test_retried_crawl_after_the_cutoff_persists_both_runs_and_loads_each_review
         assert {status for _, _, status in master} == {'CLEANED'}
         assert len(preprocessed) == len(loaded_review_ids) == MAX_REVIEWS * len(store_ids)
         assert dict(preprocessed) == loaded_review_ids
-        silver_keys = {obj['Key'] for obj in s3.list_objects_v2(Bucket=bucket)['Contents']} - set(storage_paths)
+        silver_keys = set(oci_dev_storage.keys()) - set(storage_paths)
         silver = [
             (row['platform_review_id'], row['review_id'])
             for key in silver_keys
-            for row in minio.get_parquet(key).to_pylist()
+            for row in storage.get_parquet(key).to_pylist()
         ]
         assert sorted(silver) == sorted(loaded_review_ids.items())
     finally:

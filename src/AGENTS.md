@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-11T00:00:00Z -->
 
 # src
 
@@ -27,7 +27,7 @@ aggregation) with `pipeline/` providing the step dispatcher, CLI, and post-aggre
 | `pipeline/` | Step wrappers, argparse CLI, failure queries, post-aggregate validation (see `pipeline/AGENTS.md`) |
 | `models/` | SQLAlchemy ORM models mirroring schema v4 (see `models/AGENTS.md`) |
 | `schemas/` | Pydantic schemas validating Parquet payloads (see `schemas/AGENTS.md`) |
-| `utils/` | Logger, DB connector, MinIO client, Parquet writer, path resolver (see `utils/AGENTS.md`) |
+| `utils/` | Logger, DB connector, OCI Object Storage client, Parquet writer, path resolver (see `utils/AGENTS.md`) |
 
 ## For AI Agents
 
@@ -71,6 +71,6 @@ Database-backed tests need the Docker test database; start and connect it as des
 `config/` YAML for runtime settings, `sql/` + `alembic/` for the schema these models mirror.
 
 ### External
-`sqlalchemy`, `pydantic`, `pyarrow`, `boto3`, `pandas`, `openai`, `konlpy`, `uuid6`.
+`sqlalchemy`, `pydantic`, `pyarrow`, `oci`, `pandas`, `openai`, `konlpy`, `uuid6`.
 
 <!-- MANUAL: hand-maintained; keep this marker as the last line and add notes to their section (root AGENTS.md) -->

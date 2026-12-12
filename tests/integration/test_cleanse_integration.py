@@ -38,7 +38,7 @@ def tmp_profanity(tmp_path):
 # ========================================
 
 
-def _make_bronze_minio(table: pa.Table):
+def _make_bronze_storage(table: pa.Table):
     mock = MagicMock()
     mock.list_objects.return_value = [
         'bronze/app_reviews/year=2026/month=03/data.parquet'
@@ -64,16 +64,16 @@ def pipeline(tmp_path):
         'platform_review_id': ['p1', 'p2'],
         'review_text': ['게좌이체 안 돼요 😊ㅋㅋㅋ', '욕설1 진짜 별로'],
     })
-    mock_minio = _make_bronze_minio(bronze)
+    mock_storage = _make_bronze_storage(bronze)
     mock_db = MagicMock()
     mock_db.get_session.return_value = MagicMock()
 
     return ReviewCleaningPipeline(
-        minio_client=mock_minio,
+        storage=mock_storage,
         db_connector=mock_db,
         synonyms_path=str(tmp_path / "synonyms.json"),
         profanity_path=str(tmp_path / "profanity.json"),
-    ), mock_minio
+    ), mock_storage
 
 
 def _make_pipeline_for_update_db_status(tmp_path, db_session):
@@ -84,7 +84,7 @@ def _make_pipeline_for_update_db_status(tmp_path, db_session):
     mock_db = MagicMock()
     mock_db.get_session.return_value = db_session
     return ReviewCleaningPipeline(
-        minio_client=MagicMock(),
+        storage=MagicMock(),
         db_connector=mock_db,
         synonyms_path=str(tmp_path / "synonyms.json"),
         profanity_path=str(tmp_path / "profanity.json"),
@@ -204,7 +204,7 @@ def test_update_db_status_upserts_reviews_preprocessed_rows(tmp_path, test_db_se
     mock_db = MagicMock()
     mock_db.get_session.return_value = test_db_session
     pipeline = ReviewCleaningPipeline(
-        minio_client=MagicMock(),
+        storage=MagicMock(),
         db_connector=mock_db,
         synonyms_path=str(tmp_path / "synonyms.json"),
         profanity_path=str(tmp_path / "profanity.json"),
@@ -231,13 +231,13 @@ def test_update_db_status_upserts_reviews_preprocessed_rows(tmp_path, test_db_se
 
 @pytest.mark.requires_db
 def test_pipeline_keeps_only_the_loaded_copy_of_a_review_bronze_holds_under_several_review_ids(
-    tmp_synonyms, tmp_profanity, minio_bucket, test_db_engine, test_db_schema, test_db_url, monkeypatch
+    tmp_synonyms, tmp_profanity, oci_dev_storage, test_db_engine, test_db_schema, test_db_url, monkeypatch
 ):
     """A retried crawl puts a review into the day's Bronze partition again under a new review_id.
 
     Of a review with several review_ids only the copy in review_master_index is cleansed; a review
     none of whose copies was loaded is dropped whole; a review Bronze holds once is cleansed as
-    before, loaded or not. Bronze objects and the master index rows are real (test MinIO, test DB).
+    before, loaded or not. Bronze objects and the master index rows are real (OCI dev bucket, test DB).
     """
     import logging
     from datetime import datetime, timezone
@@ -251,7 +251,7 @@ def test_pipeline_keeps_only_the_loaded_copy_of_a_review_bronze_holds_under_seve
     from src.models.review_master_index import ReviewMasterIndex
     from src.schemas.parquet.app_review import AppReviewSchema
     from src.utils.db_connector import DatabaseConnector
-    from src.utils.minio_client import MinIOClient
+    from src.utils.oci_storage_client import OCIStorageClient
 
     class _WarningRecords(logging.Handler):
         def __init__(self):
@@ -261,7 +261,6 @@ def test_pipeline_keeps_only_the_loaded_copy_of_a_review_bronze_holds_under_seve
         def emit(self, record):
             self.records.append(record)
 
-    s3, bucket = minio_bucket
     monkeypatch.setenv('DATABASE_URL', test_db_url)
     target_date = date(2026, 3, 4)
     app_id = uuid7()
@@ -288,9 +287,9 @@ def test_pipeline_keeps_only_the_loaded_copy_of_a_review_bronze_holds_under_seve
         f'/appstore_{number}.parquet'
         for number in range(len(objects))
     ]
-    minio = MinIOClient()
+    storage = OCIStorageClient()
     for key, rows in zip(bronze_keys, objects):
-        minio.put_parquet(key, pa.Table.from_pylist(rows))
+        storage.put_parquet(key, pa.Table.from_pylist(rows))
     with Session(test_db_engine) as session:
         session.add(App(app_id=app_id, platform_app_id='retry-dup-app', platform_type=PlatformType.APPSTORE,
                         name='Retry App'))
@@ -307,7 +306,7 @@ def test_pipeline_keeps_only_the_loaded_copy_of_a_review_bronze_holds_under_seve
     cleanse_logger.addHandler(warnings)
     try:
         result = ReviewCleaningPipeline(
-            minio_client=minio, db_connector=DatabaseConnector(),
+            storage=storage, db_connector=DatabaseConnector(),
             synonyms_path=tmp_synonyms, profanity_path=tmp_profanity,
         ).run(target_date=target_date)
 
@@ -316,9 +315,9 @@ def test_pipeline_keeps_only_the_loaded_copy_of_a_review_bronze_holds_under_seve
             '  Dropped 4 duplicate Bronze rows: 2 platform_review_ids had more than one review_id, '
             '1 of them with none in review_master_index'
         ]
-        [silver_key] = {obj['Key'] for obj in s3.list_objects_v2(Bucket=bucket)['Contents']} - set(bronze_keys)
+        [silver_key] = set(oci_dev_storage.keys()) - set(bronze_keys)
         cleansed = [
-            (row['platform_review_id'], row['review_id']) for row in minio.get_parquet(silver_key).to_pylist()
+            (row['platform_review_id'], row['review_id']) for row in storage.get_parquet(silver_key).to_pylist()
         ]
         expected = {('retry-dup', loaded), ('retry-single', single_loaded), ('retry-single-unloaded', single_not_loaded)}
         assert sorted(cleansed) == sorted(expected)
@@ -373,7 +372,7 @@ def test_duplicate_filter_matches_a_loaded_review_id_written_in_another_uuid_spe
         session.commit()
     try:
         pipeline = ReviewCleaningPipeline(
-            minio_client=None, db_connector=DatabaseConnector(),
+            storage=None, db_connector=DatabaseConnector(),
             synonyms_path=tmp_synonyms, profanity_path=tmp_profanity,
         )
         kept, dropped = pipeline._drop_duplicate_bronze_rows([loaded_copy, retried_copy])

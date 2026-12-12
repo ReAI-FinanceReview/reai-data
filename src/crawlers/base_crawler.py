@@ -46,8 +46,8 @@ class BaseCrawler(ABC):
         import os
         self.enable_parquet = os.getenv('ENABLE_PARQUET_WRITE', 'true').lower() == 'true'
 
-        # MinIO 클라이언트: 첫 사용 시 초기화 (lazy)
-        self._minio = None
+        # 객체 저장소 클라이언트: 첫 사용 시 초기화 (lazy)
+        self._storage = None
     
     def _load_config(self, config_path: str = None) -> Dict[str, Any]:
         """설정 파일 로드"""
@@ -246,7 +246,7 @@ class BaseCrawler(ABC):
         reviews_data: List[Dict[str, Any]],
         build_parquet_records_func: Callable
     ) -> List:
-        """앱 하나의 리뷰를 dedup 처리 후 Parquet 레코드 목록으로 반환. Parquet/MinIO I/O 없음 (DB 읽기/쓰기만 수행).
+        """앱 하나의 리뷰를 dedup 처리 후 Parquet 레코드 목록으로 반환. Parquet/객체 저장소 I/O 없음 (DB 읽기/쓰기만 수행).
 
         Args:
             app_id: Platform-specific app ID
@@ -393,7 +393,7 @@ class BaseCrawler(ABC):
         platform_type,
         partition_date: Optional[datetime] = None
     ) -> Tuple[Optional[UUID], int, Optional[str]]:
-        """모든 앱의 레코드를 MinIO에 하루치 단일 파일로 업로드 + ingestion_batch PENDING 등록.
+        """모든 앱의 레코드를 객체 저장소에 하루치 단일 파일로 업로드 + ingestion_batch PENDING 등록.
 
         Args:
             all_records: 하루치 전체 AppReviewSchema 목록
@@ -401,16 +401,16 @@ class BaseCrawler(ABC):
             partition_date: 파티셔닝 기준 일자 (기본: 현재 UTC)
 
         Returns:
-            Tuple of (batch_id, record_count, s3_key).
+            Tuple of (batch_id, record_count, object_key).
             Returns (None, 0, None) if all_records is empty.
 
         Raises:
-            ParquetWriteError: MinIO 업로드 실패 시
+            ParquetWriteError: 객체 저장소 업로드 실패 시
         """
         from ..crawlers.exceptions import ParquetWriteError
         from ..models.ingestion_batch import IngestionBatch
         from ..models.enums import IngestionBatchStatusType
-        from ..utils.minio_client import MinIOClient
+        from ..utils.oci_storage_client import OCIStorageClient
         import pyarrow as pa
 
         if not all_records:
@@ -431,7 +431,7 @@ class BaseCrawler(ABC):
         timestamp = now.strftime('%Y%m%d_%H%M%S')
         microseconds = f"{now.microsecond:06d}"
         platform_name = platform_type.value.lower()
-        s3_key = (
+        object_key = (
             f"bronze/app_reviews/year={year}/month={month}/day={day}"
             f"/{platform_name}_{timestamp}_{microseconds}.parquet"
         )
@@ -440,13 +440,13 @@ class BaseCrawler(ABC):
         table = pa.Table.from_pylist(data_dicts)
 
         try:
-            if self._minio is None:
-                self._minio = MinIOClient()
-            self._minio.put_parquet(s3_key, table)
-            self.logger.info(f"MinIO upload OK: {len(all_records)} reviews → {s3_key}")
+            if self._storage is None:
+                self._storage = OCIStorageClient()
+            self._storage.put_parquet(object_key, table)
+            self.logger.info(f"Object storage upload OK: {len(all_records)} reviews → {object_key}")
         except Exception as e:
-            self.logger.error(f"MinIO upload FAILED: {e}")
-            raise ParquetWriteError(f"MinIO upload failed: {e}") from e
+            self.logger.error(f"Object storage upload FAILED: {e}")
+            raise ParquetWriteError(f"Object storage upload failed: {e}") from e
 
         session = self.db_connector.get_session()
         try:
@@ -455,7 +455,7 @@ class BaseCrawler(ABC):
                 source_type=platform_type,
                 platform_app_id='daily_batch',
                 app_name=None,
-                storage_path=s3_key,
+                storage_path=object_key,
                 file_format='parquet',
                 record_count=len(all_records),
                 status=IngestionBatchStatusType.PENDING,
@@ -468,18 +468,18 @@ class BaseCrawler(ABC):
             session.commit()
             self.logger.info(
                 f"ingestion_batch PENDING registered: batch_id={batch.batch_id}, "
-                f"records={len(all_records)}, key={s3_key}"
+                f"records={len(all_records)}, key={object_key}"
             )
-            return batch.batch_id, len(all_records), s3_key
+            return batch.batch_id, len(all_records), object_key
         except Exception:
             session.rollback()
-            # Best-effort cleanup: remove orphaned Parquet file from MinIO
+            # Best-effort cleanup: remove orphaned Parquet file from object storage
             try:
-                self._minio.delete_object(s3_key)
-                self.logger.warning(f"Rolled back orphaned MinIO file: {s3_key}")
+                self._storage.delete_object(object_key)
+                self.logger.warning(f"Rolled back orphaned object storage file: {object_key}")
             except Exception as cleanup_err:
                 self.logger.error(
-                    f"Failed to clean up orphaned MinIO file {s3_key}: {cleanup_err}"
+                    f"Failed to clean up orphaned object storage file {object_key}: {cleanup_err}"
                 )
             raise
         finally:

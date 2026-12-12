@@ -5,20 +5,21 @@
 
 ## Purpose
 pytest suite covering every pipeline stage, split by what a test needs: `unit/` runs with no
-service at all, `integration/` needs the test PostgreSQL database (and a few tests the test MinIO).
+service at all, `integration/` needs the test PostgreSQL database (and the object storage tests the
+OCI dev bucket).
 Tests that use the database fixtures run against a **real PostgreSQL** database — there is no
 SQLite fallback, and the schema is initialized from `sql/schema_v4.sql` so pgvector, enums,
 partitions, and constraints are all exercised. Many unit tests do replace collaborators with
-`MagicMock` (DB sessions in `unit/test_gold_orchestrator.py`, MinIO and the DB connector in
-`unit/test_crawler_consistency.py`, boto3 in `unit/test_minio_client.py`), so a passing mock-based
-test says nothing about the real database. The `mock_appstore_api` HTTP stub fixture in
+`MagicMock` (DB sessions in `unit/test_gold_orchestrator.py`, the storage client in
+`unit/test_cleanse.py`, `unit/test_cli_parsing.py` and `integration/test_cleanse_integration.py`), so a passing mock-based test says nothing
+about the real database. The storage client itself is tested only against the OCI dev bucket. The `mock_appstore_api` HTTP stub fixture in
 `conftest.py` is unused.
 
 ## Key Files
 
 | File | Description |
 |------|-------------|
-| `conftest.py` | Shared by both folders. Infrastructure: session-scoped engine/schema, function-scoped rollback session, temp Parquet dirs, sample review payloads, pre-populated DB states, API stubs, marker registration, a real local App Store RSS HTTP server (`appstore_rss_server`), a real local Play batchexecute server (`play_reviews_server`, answering in the shape captured from the live store, with `play_review_item` for synthetic review arrays and `PlayAnswer` for queued failures), for the `app_version` backfill a config pointed at both (`backfill_config`) and committed seed rows (`backfill_db`). For the Play contract check: `play_contract_config` (a `PlayContractConfig` pointed at the Play server, whose `set_check` changes `playstore.contract_check` and `write` saves any other change). For the LLM calls (S0): `openai_api_server`, an `OpenAIResponsesServer` on 127.0.0.1 that answers `POST /v1/responses`, records each request body in `requests`, answers queued `push(status, body)` replies first and otherwise replays `fixtures/llm_openai_responses_summary.json` (`default`); `error_body()` builds the API's error envelope. `PlayReviewsServer` records each request's monotonic `time`. For transport failures a well-formed server cannot produce: `raw_answer_server` (a `RawAnswerServer` on 127.0.0.1 that answers every request with the raw bytes in `answer`, synthetic data only). For no-leak assertions on logs: `play_logs` (caplog at DEBUG). For the crawl step: `crawl_config` (a `CrawlConfig` pointed at both servers with per-store app-id files that start empty, the test database, Parquet writes off) and `minio_bucket` (a fresh bucket on the test MinIO, skipped when none answers, failed when it answers with an error) |
+| `conftest.py` | Shared by both folders. Infrastructure: session-scoped engine/schema, function-scoped rollback session, temp Parquet dirs, sample review payloads, pre-populated DB states, API stubs, marker registration, a real local App Store RSS HTTP server (`appstore_rss_server`), a real local Play batchexecute server (`play_reviews_server`, answering in the shape captured from the live store, with `play_review_item` for synthetic review arrays and `PlayAnswer` for queued failures), for the `app_version` backfill a config pointed at both (`backfill_config`) and committed seed rows (`backfill_db`). For the Play contract check: `play_contract_config` (a `PlayContractConfig` pointed at the Play server, whose `set_check` changes `playstore.contract_check` and `write` saves any other change). For the LLM calls (S0): `openai_api_server`, an `OpenAIResponsesServer` on 127.0.0.1 that answers `POST /v1/responses`, records each request body in `requests`, answers queued `push(status, body)` replies first and otherwise replays `fixtures/llm_openai_responses_summary.json` (`default`); `error_body()` builds the API's error envelope. `PlayReviewsServer` records each request's monotonic `time`. For transport failures a well-formed server cannot produce: `raw_answer_server` (a `RawAnswerServer` on 127.0.0.1 that answers every request with the raw bytes in `answer`, synthetic data only). For no-leak assertions on logs: `play_logs` (caplog at DEBUG). For the crawl step: `crawl_config` (a `CrawlConfig` pointed at both servers with per-store app-id files that start empty, the test database, Parquet writes off). For object storage: `oci_dev_storage` (an `OCIDevStorage` on the OCI dev bucket named by `TEST_OCI_BUCKET`, under a `reai-test-<uuid>/` prefix of the test's own that it empties afterwards; `object_names()` / `keys()` list that prefix through the plain SDK client; skipped when `TEST_OCI_BUCKET` is unset, failed when it is set but unusable or names a bucket whose versioning is not `Disabled`) |
 | `run.sh` / `run.cmd` / `run.mjs` | Suite runner made by banker init-dir: runs each `<suite>=<command>` line of `tests.conf` through the shell from the repo root and prints one line per suite (`PASS unit (1.2s)`, `FAIL integration (0.3s, 종료 1)`), with the last 20 output lines of a failed suite; `./tests/run.sh unit` runs one suite. Exit 0 all passed, 1 a suite failed, 2 no settings, 3 no Node 18+. Each suite has a 600 s limit (`timeout=` in `tests.conf` or `TESTS_TIMEOUT_SECONDS`) |
 | `tests.conf` | The suites: `unit` runs `tests/unit`, `integration` runs `tests/integration`, each as `uv run python -m pytest -q <folder>` |
 | `README.md` | The runner's usage, from the init-dir template (Korean) |
@@ -27,12 +28,12 @@ test says nothing about the real database. The `mock_appstore_api` HTTP stub fix
 
 | Directory | Purpose |
 |-----------|---------|
-| `unit/` | Tests that need no service: no database, no MinIO, no live store (see `unit/AGENTS.md`) |
-| `integration/` | Tests that need the test database, some also the test MinIO (see `integration/AGENTS.md`) |
+| `unit/` | Tests that need no service: no database, no object storage, no live store (see `unit/AGENTS.md`) |
+| `integration/` | Tests that need the test database, some also the OCI dev bucket (see `integration/AGENTS.md`) |
 | `fixtures/` | Checked-in sample inputs: `dept_labels.sample.csv` for the assignment evaluator, and `llm_openai_responses_summary.json`, the Responses API body `openai_api_server` replays, with `llm_openai_responses_summary.note.txt` as its source note (JSON holds no comments). That JSON is a **live capture** of one gpt-6-luna summary response, written by the user-run `scripts/llm_smoke.py --save-fixture` (S0-4); the note's STATUS line records its date and returned model, and the note says how to re-capture it. Data-only, flat (the exemption does not cover subfolders), so it deliberately has no `AGENTS.md` of its own |
 
 A test belongs in `integration/` when its fixture closure includes `test_db_url` (every database
-fixture depends on it) or `minio_bucket`, or when it carries `@pytest.mark.integration` or
+fixture depends on it) or `oci_dev_storage`, or when it carries `@pytest.mark.integration` or
 `@pytest.mark.requires_db`; every other test belongs in `unit/`. `unit/conftest.py` enforces this
 for `unit/`: collecting a unit test that breaks the rule stops the run with pytest's usage error
 (exit code 4) and names the test and the fixture or marker, and CI's `unit-placement` job collects
@@ -78,11 +79,23 @@ names the other. Within a folder the modules stay flat: one `test_<module>.py` p
   monkeypatch) and lives in `integration/`; the server is used only from there. Assert request
   shape on `requests` (the recorded JSON) and read expected values from the fixture JSON, not
   constants, so the tests keep passing when the fixture is re-captured. Paid live runs are the
-  user's (`scripts/llm_smoke.py`, gated by `REAI_LIVE_LLM=1`). `minio_bucket` uses
-  docker-compose.test.yml's `test-minio` (`TEST_MINIO_API_PORT`, default 9002) unless
-  `TEST_MINIO_ENDPOINT` names another, creates its own bucket, and skips the test only when no MinIO
-  answers (a connection error). A MinIO that answers with an error, such as `InvalidAccessKeyId`
-  from wrong `TEST_MINIO_ACCESS_KEY` / `TEST_MINIO_SECRET_KEY`, fails the test instead.
+  user's (`scripts/llm_smoke.py`, gated by `REAI_LIVE_LLM=1`).
+- `oci_dev_storage` uses the bucket named by `TEST_OCI_BUCKET`, kept apart from the app's
+  `OCI_BUCKET` so an app setting aimed at production never reaches a test, and authenticates with
+  the VM's instance principal. Unset, the test skips with the reason (on other machines and in CI it
+  always does). Set but unusable (no certificate from the metadata service, no access to the
+  bucket), the test fails rather than skips. A bucket whose versioning is not `Disabled` (the
+  production bucket is versioned; `Suspended` is refused too) fails the test before anything is
+  written: the instance principal reaches every bucket the VM's policy allows, so this check is what
+  keeps tests off production. Never set `TEST_OCI_BUCKET` to the production bucket. The fixture
+  exports `OCI_BUCKET` and `OCI_OBJECT_PREFIX=reai-test-<uuid>/` for the code under test and deletes
+  every object under that prefix afterwards; the dev bucket's lifecycle rule removes what a killed
+  run leaves. Every other test runs with `OCI_BUCKET` and `OCI_OBJECT_PREFIX` set empty (the autouse
+  `_no_app_object_storage` in `conftest.py`), so an app setting from `.env`, which `DatabaseConnector`
+  loads, or from the shell never reaches a test. The metadata service (169.254.169.254) is out of reach inside the Claude Code sandbox,
+  so run these tests outside it; a timeout there is not an authentication failure.
+  `integration/oci_storage_smoke.py` is the manual smoke check, not a test (see
+  `docs/oci-object-storage.md`).
 - There is no `[tool.pytest.ini_options]` section in `pyproject.toml`; markers are registered in
   `pytest_configure` in `conftest.py`.
 
@@ -92,7 +105,8 @@ pass to the same `pytest` command.
 
 ```bash
 ./tests/run.sh unit                   # no service needed (Windows: tests\run.cmd unit)
-docker compose -f docker-compose.test.yml up -d test-postgres test-minio
+docker compose -f docker-compose.test.yml up -d test-postgres
+export TEST_OCI_BUCKET=reai-dev       # optional: object storage tests, outside the Claude Code sandbox
 ./tests/run.sh                        # both suites, one line each
 PYTHONPATH=. uv run pytest            # full suite as one pytest run
 ```
@@ -106,8 +120,9 @@ database. The compose port binding (`docker-compose.test.yml:10`) and the fallba
 `TEST_POSTGRES_PORT` once for both commands rather than editing a URL. Set `TEST_DATABASE_URL` only
 to target a different database; it takes precedence.
 
-`tests/unit` touches no database and no MinIO: it passes with `TEST_DATABASE_URL` and
-`TEST_MINIO_ENDPOINT` pointed at unreachable addresses. Without the test database, the tests in
+`tests/unit` touches no database and no object storage: it passes with `TEST_DATABASE_URL` pointed at
+an unreachable address and `TEST_OCI_BUCKET` unset. Without `TEST_OCI_BUCKET` the object storage
+tests in `tests/integration` skip with the reason. Without the test database, the tests in
 `tests/integration` that need it error or fail, except the two bootstrap tests named below, which
 skip; `integration/test_pipeline_integration.py`
 also skips unless `DATABASE_URL` is set, and then calls `run_preprocess` on that database rather
@@ -124,24 +139,20 @@ rather than `-m "not requires_db"` for a database-free run. Two tests in
 Only tests and `docker-compose.test.yml` read these, so they are not in `.env.example`. Export them
 in the shell rather than writing them into `.env`: Compose always loads `.env`, but a pytest run
 sees it only once some code calls `load_dotenv`. `src/gold/action_analyzer.py` does so on import;
-`src/gold/aggregator.py`, `src/gold/dept_assigner.py`, `src/gold/embedding_generator.py` and
-`src/bootstrap_db.py` do so when their code runs. So a value in `.env` moves the test stack in every
-run and reaches the tests only in some. Leave a variable unset for its default. An empty value is
+`src/gold/aggregator.py`, `src/gold/dept_assigner.py`, `src/gold/embedding_generator.py`,
+`src/bootstrap_db.py` and `src/utils/db_connector.py` (every `DatabaseConnector()`) do so when
+their code runs. So a value in `.env` moves the test stack in every run and reaches the tests only in some. Leave a variable unset for its default. An empty value is
 not the default for the fixtures, although Compose's `${VAR:-default}` treats it as unset: an empty
-`TEST_POSTGRES_PORT` gives the stack port 5433 and `test_db_url` an empty port, and
-`TEST_MINIO_API_PORT` splits the same way. `tests/unit/test_env_templates.py` fails when a test reads
+`TEST_POSTGRES_PORT` gives the stack port 5433 and `test_db_url` an empty port.
+`tests/unit/test_env_templates.py` fails when a test reads
 a variable this table lacks, or when a row here is read by no test.
 
 | Variable | Default | Read by |
 |----------|---------|---------|
 | TEST_DATABASE_URL | built from `TEST_POSTGRES_PORT`: `postgresql://testuser:testpass@localhost:5433/testdb` | `test_db_url` in `conftest.py`. It must name a database used only for tests: the session drops its `public` schema |
 | TEST_POSTGRES_PORT | 5433 | `docker-compose.test.yml` (host port of `test-postgres`) and the fallback URL in `test_db_url` |
-| TEST_MINIO_API_PORT | 9002 | `docker-compose.test.yml` (host API port of `test-minio`) and the fallback endpoint in `minio_bucket` |
-| TEST_MINIO_CONSOLE_PORT | 9003 | `docker-compose.test.yml` (host console port of `test-minio`) |
-| TEST_MINIO_ENDPOINT | `http://127.0.0.1:` and `TEST_MINIO_API_PORT` | `minio_bucket` |
-| TEST_MINIO_ACCESS_KEY | `minio` | `minio_bucket`. `test-minio` itself takes its account from `MINIO_ACCESS_KEY` (default `minio`), so a `.env` holding other MinIO keys breaks the pair |
-| TEST_MINIO_SECRET_KEY | `minio123` | `minio_bucket`, paired with `MINIO_SECRET_KEY` the same way |
-| NO_PROXY | the process value | the local-server fixtures in `conftest.py` and `minio_bucket` add `127.0.0.1` and `localhost` so their requests skip a proxy |
+| TEST_OCI_BUCKET | unset: the object storage tests skip with the reason (an empty value skips too) | `oci_dev_storage` in `conftest.py`. Name the OCI dev bucket, never the production one: the fixture fails on a bucket whose versioning is not `Disabled`. It authenticates with the VM's instance principal, so run these tests outside the Claude Code sandbox (`../docs/oci-object-storage.md`) |
+| NO_PROXY | the process value | the local-server fixtures in `conftest.py` add `127.0.0.1` and `localhost` so their requests skip a proxy |
 | TZ | the process value | `new_york_time` in `unit/test_play_contract_check.py` switches it and restores it |
 
 ### Common Patterns
@@ -159,7 +170,7 @@ a variable this table lacks, or when a row here is read by no test.
 `config/dictionaries/`.
 
 ### External
-`pytest`, `sqlalchemy`, `uuid6`, `pyarrow`, `boto3` (`minio_bucket`). `mock_appstore_api` in `conftest.py` expects the
+`pytest`, `sqlalchemy`, `uuid6`, `pyarrow`, `oci` (`oci_dev_storage`). `mock_appstore_api` in `conftest.py` expects the
 requests-mock plugin, which is not a dependency (see `src/crawlers/AGENTS.md`). The runner needs
 Node 18 or newer.
 

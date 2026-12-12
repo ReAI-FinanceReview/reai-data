@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-11T00:00:00Z -->
 
 # docs
 
@@ -18,6 +18,7 @@ of the delivery contract.
 | `local-development.md` | Local stack setup: docker compose, `.env.local.example`, bootstrap, minimum ETL flow, verification queries |
 | `schema-management.md` | Alembic baseline strategy, migration workflow, reference-data ownership, pre-merge checklist |
 | `pipeline-failure-policy.md` | Where failures are recorded per stage in schema v4 (batch DLQ vs review-level FAILED) |
+| `oci-object-storage.md` | OCI Object Storage: `OCIStorageClient` and its settings, instance-principal authentication, the dev and production buckets and their policy, the security boundary, the `oci_dev_storage` tests and the manual smoke check. Public repository: no OCID or namespace |
 
 ## Subdirectories
 
@@ -40,7 +41,8 @@ of the delivery contract.
     (phrases and their order)
 - When behavior changes, update the owning doc in the same change: schema → `schema-management.md`,
   DAG contract → `airflow-continuous-load-readiness.md`, mart columns →
-  `backend-datamart-contract.md`, failure handling → `pipeline-failure-policy.md`.
+  `backend-datamart-contract.md`, failure handling → `pipeline-failure-policy.md`, object storage →
+  `oci-object-storage.md`.
 - Docs here are written in English, except `airflow-continuous-load-readiness.md`, which is mixed
   Korean/English; commands are always shown rooted at the repo with
   `PYTHONPATH=. uv run …`.
@@ -68,7 +70,8 @@ scope before details. Commands are fenced bash blocks; SQL evidence shapes are f
 
 ### Internal
 Describes `src/pipeline/post_aggregate_validation.py`, `src/gold/aggregator.py`,
-`src/bootstrap_db.py`, `alembic/`, `dags/financial_review_pipeline.py`, and the compose files.
+`src/bootstrap_db.py`, `alembic/`, `dags/financial_review_pipeline.py`, `src/utils/oci_storage_client.py`,
+and the compose files.
 
 ### External
 None (Markdown only).

@@ -66,7 +66,7 @@ def test_backend_datamart_serving_readiness_manual_smoke_doc_is_actionable():
         "PYTHONPATH=. uv run python scripts/load_reviews.py",
         "PYTHONPATH=. uv run python scripts/cleanse_reviews.py --date",
         "PYTHONPATH=. uv run python -m src.pipeline.cli --steps aggregate --target-date",
-        "MinIO",
+        "Object storage evidence",
         "fact_service_review_daily",
         "fact_service_aspect_daily",
         "fact_category_radar_scores",

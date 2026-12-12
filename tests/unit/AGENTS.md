@@ -4,7 +4,7 @@
 # tests/unit
 
 ## Purpose
-Tests that need no service: no database, no MinIO and no live store. Many still run real code over
+Tests that need no service: no database, no object storage and no live store. Many still run real code over
 real HTTP against the local servers in `../conftest.py` (`appstore_rss_server`,
 `play_reviews_server`, `raw_answer_server`), and some replace collaborators with `MagicMock`. A
 module named here may have an `_integration` half in `../integration/` for the tests that need the
@@ -14,7 +14,7 @@ test database; the docstrings of both halves name each other.
 
 | File | Description |
 |------|-------------|
-| `conftest.py` | Collection guard: a test here whose fixture closure has `test_db_url` or `minio_bucket`, or that carries `@pytest.mark.integration` / `@pytest.mark.requires_db`, stops the run with pytest's usage error (exit code 4), and the error names each such test with its fixture or marker. The names are `SERVICE_FIXTURES` / `SERVICE_MARKERS`; the fixtures stay in `../conftest.py` |
+| `conftest.py` | Collection guard: a test here whose fixture closure has `test_db_url` or `oci_dev_storage`, or that carries `@pytest.mark.integration` / `@pytest.mark.requires_db`, stops the run with pytest's usage error (exit code 4), and the error names each such test with its fixture or marker. The names are `SERVICE_FIXTURES` / `SERVICE_MARKERS`; the fixtures stay in `../conftest.py` |
 | `test_unit_service_guard.py` | The guard above, run by pytest in a subprocess on a small tree under `tmp_path`: direct, indirect, `usefixtures`, parametrized, function- and class-marker cases stop both a run and `--collect-only` and are named once each, and service tests under `integration/` still run. Also fails when `../conftest.py` no longer defines a listed fixture |
 | `test_backend_datamart_contract.py` | The mart contract document `docs/backend-datamart-contract.md` is complete |
 | `test_backend_datamart_serving_readiness.py` | The manual serving-readiness smoke runbook is actionable |
@@ -30,7 +30,6 @@ test database; the docstrings of both halves name each other.
 | `test_gold_dept_assigner.py` | Rule and LLM department assigners, org-path expansion, tie-breaking; the LLM assigner sends the `dept_assign` role's arguments and no sampling field, logs role, usage, `cost_usd` and the returned model, and a banned `DEPT_ASSIGN_MODEL` or an unreadable role config disables it with an error; the log `params` name the retriever's `retrieval_top_k` apart from the request params |
 | `test_llm_smoke_cli.py` | `scripts/llm_smoke.py` sends nothing without `REAI_LIVE_LLM=1` (the client points at a closed local port, so a leaked call would exit 1, not the refusal's 2), `--role` is required, `--help` documents the exit codes |
 | `test_assign_dept_cli.py` / `test_eval_assignment_cli.py` | Argument contracts for `scripts/assign_dept.py` and `scripts/eval_assignment.py` |
-| `test_batch_loader.py` | A missing absolute Parquet path fails without MinIO; the MinIO object key keeps its prefix |
 | `test_app_version_backfill.py` | `app_version` backfill (issue #125) without the database: shared id/version extraction, App Store fetch over HTTP against the local RSS server (gaps, early stop, HTTP error, empty feed, feed end), Play fetch over HTTP against the local Play server (tokens, the twice-requested end, an end left unconfirmed when the second answer has a token, failed requests as `error`), Play paging decisions and the twice-requested Play end (`play_end_stop_reason`, `confirm_play_end`) |
 | `test_backfill_app_version_cli.py` | `scripts/backfill_app_version.py`: an unknown `--platform` exits with a code of its own, and `--help` documents the exit codes |
 | `test_appstore_rss.py` | Shared App Store RSS reader (issues #127, #130) over HTTP against the local RSS server: empty pages read past, the `on_page` stop, a failed request, the app-metadata entry, `read_outcome`; asking an empty page again (`reviews_due`, the retry count, the growing wait, the wait budget, the request counts) and JSON that is not a feed keeping the pages read before it |
@@ -39,11 +38,10 @@ test database; the docstrings of both halves name each other.
 | `test_check_play_contract_cli.py` | `scripts/check_play_contract.py` `main()`: exit codes 0/1/2/3 (1 over 3 and for an unusable URL; 2 for argparse, a config the check cannot use, a missing file and a YAML error) and no review text, user name or raw body in its output or DEBUG logs, against the local Play server and the raw-socket one |
 | `test_crawl_outcome.py` | `playstore_failure` (every Play app empty) on Play review dicts, and an unknown store failing without crawling |
 | `test_crawl_reviews_cli.py` | `scripts/crawl_reviews.py`: an unknown `--store` is argparse's usage error |
-| `test_crawler_consistency.py` | `save_daily_batch` failure cleanup with mocks: a failed upload opens no DB session, a failed commit deletes the uploaded object, empty records do nothing |
 | `test_database_schema.py` | `sql/schema_v4.sql` exists |
 | `test_parquet_schemas.py` / `test_parquet_writer.py` | Pydantic Parquet schemas and writer partitioning |
 | `test_path_resolver.py` | `${VAR}` substitution and medallion path resolution |
-| `test_minio_client.py` | MinIO/S3 wrapper behavior |
+| `test_oci_storage_client.py` | `OCIStorageClient` without a bucket raises before it builds the instance-principal signer; the tests against the OCI dev bucket are in `../integration/test_oci_storage_client_integration.py` |
 | `test_pipeline_steps.py` / `test_pipeline_failures.py` | Step dispatch and dead-letter queries |
 | `test_cli_parsing.py` | argparse contract |
 | `test_bootstrap_db.py` / `test_alembic_config.py` / `test_local_dev_setup.py` / `test_ci_workflows.py` | Bootstrap, migration config, compose files, and GitHub workflow contract |
@@ -55,7 +53,7 @@ test database; the docstrings of both halves name each other.
 ## For AI Agents
 
 ### Working In This Directory
-- A test that comes to need the test database or the test MinIO moves to `../integration/`; the
+- A test that comes to need the test database or the OCI dev bucket moves to `../integration/`; the
   sorting rule is in `../AGENTS.md`, and `conftest.py` stops any unit run that collects a test
   breaking it. git follows renames, so a branch that changed an old `tests/test_<module>.py` lands
   its new tests, without a conflict, in whichever half git finds more similar: `test_<module>.py`

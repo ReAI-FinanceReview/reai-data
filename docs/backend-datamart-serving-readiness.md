@@ -30,7 +30,8 @@ PYTHONPATH=. uv run pytest -q tests/unit/test_backend_datamart_serving_readiness
 
 ## Manual live crawl smoke
 
-Start local PostgreSQL and MinIO, then run host-side Python entrypoints:
+Start local PostgreSQL, then run host-side Python entrypoints. Object storage is the OCI dev bucket
+(`OCI_BUCKET=reai-dev`, instance principal; see `docs/oci-object-storage.md`):
 
 ```bash
 docker compose up -d
@@ -41,8 +42,8 @@ PYTHONPATH=. uv run python scripts/cleanse_reviews.py --date YYYY-MM-DD
 PYTHONPATH=. uv run python -m src.pipeline.cli --steps aggregate --target-date YYYY-MM-DD
 ```
 
-Use the date actually produced by the crawl in place of `YYYY-MM-DD`. MinIO
-should contain Bronze/Silver Parquet evidence under the configured bucket before
+Use the date actually produced by the crawl in place of `YYYY-MM-DD`. The OCI dev
+bucket should contain Bronze/Silver Parquet evidence under the configured bucket before
 the aggregate step is accepted as release evidence.
 
 ## Evidence path
@@ -60,7 +61,7 @@ The evidence file must include:
 | `timestamp` | Absolute timestamp with timezone for the smoke run. |
 | `crawl command used` | Exact crawl command and config target. |
 | `source/service target` | Store/platform app or service target used. |
-| `MinIO evidence` | Bucket/key prefix for produced Bronze and Silver objects. |
+| `Object storage evidence` | Bucket/key prefix for produced Bronze and Silver objects. |
 | `fact_service_review_daily` | Row count for the target date. |
 | `fact_service_aspect_daily` | Row count for the target date. |
 | `fact_category_radar_scores` | Row count for the target date. |

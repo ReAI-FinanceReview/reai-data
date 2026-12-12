@@ -437,7 +437,7 @@ def test_shipped_profanity_dictionary_after_ellipsis(text, expected):
 # ========================================
 
 
-def _make_bronze_minio(table: pa.Table):
+def _make_bronze_storage(table: pa.Table):
     mock = MagicMock()
     mock.list_objects.return_value = [
         'bronze/app_reviews/year=2026/month=03/data.parquet'
@@ -455,17 +455,17 @@ def test_load_bronze_returns_rows():
         'platform_review_id': ['p1', 'p2'],
         'review_text': ['좋아요', '별로'],
     })
-    mock_minio = _make_bronze_minio(sample)
-    rows = load_bronze_parquet(mock_minio, target_date=date(2026, 3, 4))
+    mock_storage = _make_bronze_storage(sample)
+    rows = load_bronze_parquet(mock_storage, target_date=date(2026, 3, 4))
     assert len(rows) == 2
     assert rows[0]['review_id'] == 'r1'
 
 
 def test_load_bronze_calls_correct_prefix():
-    mock_minio = MagicMock()
-    mock_minio.list_objects.return_value = []
-    load_bronze_parquet(mock_minio, target_date=date(2026, 3, 4))
-    prefix = mock_minio.list_objects.call_args[0][0]
+    mock_storage = MagicMock()
+    mock_storage.list_objects.return_value = []
+    load_bronze_parquet(mock_storage, target_date=date(2026, 3, 4))
+    prefix = mock_storage.list_objects.call_args[0][0]
     assert 'year=2026' in prefix
     assert 'month=03' in prefix
 
@@ -473,18 +473,18 @@ def test_load_bronze_calls_correct_prefix():
 # --- write_silver_parquet ---
 
 def test_write_silver_correct_key():
-    mock_minio = MagicMock()
+    mock_storage = MagicMock()
     records = [{'review_id': 'r1', 'platform_review_id': 'p1', 'refined_text': 'clean'}]
-    write_silver_parquet(mock_minio, 'app_001', date(2026, 3, 4), records)
-    key = mock_minio.put_parquet.call_args[0][0]
+    write_silver_parquet(mock_storage, 'app_001', date(2026, 3, 4), records)
+    key = mock_storage.put_parquet.call_args[0][0]
     assert key == 'silver/reviews/app_id=app_001/dt=2026-03-04/refined.parquet'
 
 
 def test_write_silver_table_columns():
-    mock_minio = MagicMock()
+    mock_storage = MagicMock()
     records = [{'review_id': 'r1', 'platform_review_id': 'p1', 'refined_text': 'clean'}]
-    write_silver_parquet(mock_minio, 'app_001', date(2026, 3, 4), records)
-    table = mock_minio.put_parquet.call_args[0][1]
+    write_silver_parquet(mock_storage, 'app_001', date(2026, 3, 4), records)
+    table = mock_storage.put_parquet.call_args[0][1]
     assert 'review_id' in table.column_names
     assert 'platform_review_id' in table.column_names
     assert 'refined_text' in table.column_names
@@ -507,31 +507,31 @@ def pipeline(tmp_path):
         'platform_review_id': ['p1', 'p2'],
         'review_text': ['게좌이체 안 돼요 😊ㅋㅋㅋ', '욕설1 진짜 별로'],
     })
-    mock_minio = _make_bronze_minio(bronze)
+    mock_storage = _make_bronze_storage(bronze)
     mock_db = MagicMock()
     mock_db.get_session.return_value = MagicMock()
 
     return ReviewCleaningPipeline(
-        minio_client=mock_minio,
+        storage=mock_storage,
         db_connector=mock_db,
         synonyms_path=str(tmp_path / "synonyms.json"),
         profanity_path=str(tmp_path / "profanity.json"),
-    ), mock_minio
+    ), mock_storage
 
 
 def test_pipeline_writes_silver(pipeline):
-    p, mock_minio = pipeline
+    p, mock_storage = pipeline
     p.run(target_date=date(2026, 3, 4))
-    mock_minio.put_parquet.assert_called_once()
-    key = mock_minio.put_parquet.call_args[0][0]
+    mock_storage.put_parquet.assert_called_once()
+    key = mock_storage.put_parquet.call_args[0][0]
     assert 'app_id=app_001' in key
     assert 'dt=2026-03-04' in key
 
 
 def test_pipeline_applies_cleansing(pipeline):
-    p, mock_minio = pipeline
+    p, mock_storage = pipeline
     p.run(target_date=date(2026, 3, 4))
-    table = mock_minio.put_parquet.call_args[0][1]
+    table = mock_storage.put_parquet.call_args[0][1]
     texts = table.column('refined_text').to_pylist()
     assert any('계좌이체' in t for t in texts)
     assert not any('😊' in t for t in texts)
@@ -571,13 +571,13 @@ def test_pipeline_skipped_rows_not_updated_to_cleaned(tmp_path):
         'platform_review_id': ['p1', 'p2'],
         'review_text': ['좋은 앱', ''],  # r2 는 빈 텍스트
     })
-    mock_minio = _make_bronze_minio(bronze)
+    mock_storage = _make_bronze_storage(bronze)
     mock_db = MagicMock()
     mock_session = MagicMock()
     mock_db.get_session.return_value = mock_session
 
     p = ReviewCleaningPipeline(
-        minio_client=mock_minio,
+        storage=mock_storage,
         db_connector=mock_db,
         synonyms_path=str(tmp_path / "synonyms.json"),
         profanity_path=str(tmp_path / "profanity.json"),
@@ -606,12 +606,12 @@ def test_pipeline_marks_failed_row_and_continues(tmp_path):
         'platform_review_id': ['p1', 'p2'],
         'review_text': ['실패할 리뷰', '정상 리뷰'],
     })
-    mock_minio = _make_bronze_minio(bronze)
+    mock_storage = _make_bronze_storage(bronze)
     mock_db = MagicMock()
     mock_db.get_session.return_value = MagicMock()
 
     p = ReviewCleaningPipeline(
-        minio_client=mock_minio,
+        storage=mock_storage,
         db_connector=mock_db,
         synonyms_path=str(tmp_path / "synonyms.json"),
         profanity_path=str(tmp_path / "profanity.json"),
@@ -628,7 +628,7 @@ def test_pipeline_marks_failed_row_and_continues(tmp_path):
     assert args[0] == failed_review_id
     assert "RuntimeError: cleanse boom" in args[1]
 
-    table = mock_minio.put_parquet.call_args[0][1]
+    table = mock_storage.put_parquet.call_args[0][1]
     assert table.column('review_id').to_pylist() == [ok_review_id]
 
 
@@ -650,7 +650,7 @@ def test_mark_review_failed_updates_master_index(tmp_path):
     mock_session.get.return_value = record
 
     p = ReviewCleaningPipeline(
-        minio_client=MagicMock(),
+        storage=MagicMock(),
         db_connector=mock_db,
         synonyms_path=str(tmp_path / "synonyms.json"),
         profanity_path=str(tmp_path / "profanity.json"),
@@ -684,7 +684,7 @@ def test_mark_review_failed_ignores_already_processed_review(tmp_path):
     mock_session.get.return_value = record
 
     p = ReviewCleaningPipeline(
-        minio_client=MagicMock(),
+        storage=MagicMock(),
         db_connector=mock_db,
         synonyms_path=str(tmp_path / "synonyms.json"),
         profanity_path=str(tmp_path / "profanity.json"),
@@ -717,7 +717,7 @@ def test_mark_review_failed_ignores_non_cleanse_failed_review(tmp_path):
     mock_session.get.return_value = record
 
     p = ReviewCleaningPipeline(
-        minio_client=MagicMock(),
+        storage=MagicMock(),
         db_connector=mock_db,
         synonyms_path=str(tmp_path / "synonyms.json"),
         profanity_path=str(tmp_path / "profanity.json"),
@@ -741,7 +741,7 @@ def test_mark_review_failed_rejects_invalid_review_id(tmp_path):
 
     mock_db = MagicMock()
     p = ReviewCleaningPipeline(
-        minio_client=MagicMock(),
+        storage=MagicMock(),
         db_connector=mock_db,
         synonyms_path=str(tmp_path / "synonyms.json"),
         profanity_path=str(tmp_path / "profanity.json"),
@@ -765,7 +765,7 @@ def test_mark_review_failed_raises_when_master_index_missing(tmp_path):
     mock_session.get.return_value = None
     mock_db.get_session.return_value = mock_session
     p = ReviewCleaningPipeline(
-        minio_client=MagicMock(),
+        storage=MagicMock(),
         db_connector=mock_db,
         synonyms_path=str(tmp_path / "synonyms.json"),
         profanity_path=str(tmp_path / "profanity.json"),
@@ -796,7 +796,7 @@ def test_mark_review_failed_reraises_db_failure(tmp_path):
     mock_session.commit.side_effect = RuntimeError("db down")
     mock_db.get_session.return_value = mock_session
     p = ReviewCleaningPipeline(
-        minio_client=MagicMock(),
+        storage=MagicMock(),
         db_connector=mock_db,
         synonyms_path=str(tmp_path / "synonyms.json"),
         profanity_path=str(tmp_path / "profanity.json"),
@@ -823,12 +823,12 @@ def test_pipeline_surfaces_failure_tracking_error(tmp_path):
         'platform_review_id': ['p1'],
         'review_text': ['실패할 리뷰'],
     })
-    mock_minio = _make_bronze_minio(bronze)
+    mock_storage = _make_bronze_storage(bronze)
     mock_db = MagicMock()
     mock_db.get_session.return_value = MagicMock()
 
     p = ReviewCleaningPipeline(
-        minio_client=mock_minio,
+        storage=mock_storage,
         db_connector=mock_db,
         synonyms_path=str(tmp_path / "synonyms.json"),
         profanity_path=str(tmp_path / "profanity.json"),
@@ -839,7 +839,7 @@ def test_pipeline_surfaces_failure_tracking_error(tmp_path):
     with pytest.raises(RuntimeError, match="tracking down"):
         p.run(target_date=date(2026, 3, 4))
 
-    mock_minio.put_parquet.assert_not_called()
+    mock_storage.put_parquet.assert_not_called()
 
 
 def test_update_db_status_recovers_prior_cleanse_failures(tmp_path):
@@ -856,7 +856,7 @@ def test_update_db_status_recovers_prior_cleanse_failures(tmp_path):
     mock_session.query.return_value = mock_query
     mock_db.get_session.return_value = mock_session
     p = ReviewCleaningPipeline(
-        minio_client=MagicMock(),
+        storage=MagicMock(),
         db_connector=mock_db,
         synonyms_path=str(tmp_path / "synonyms.json"),
         profanity_path=str(tmp_path / "profanity.json"),

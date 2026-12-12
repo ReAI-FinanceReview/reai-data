@@ -1,6 +1,6 @@
 # Local Development Stack
 
-This project runs its local infrastructure with Docker Compose using PostgreSQL and MinIO only. Python entrypoints run from the host with `uv run ...`.
+This project runs its local infrastructure with Docker Compose using PostgreSQL only. Object storage is the OCI dev bucket `reai-dev`, reached with the VM's instance principal (see `docs/oci-object-storage.md`); there is no local object storage server. Python entrypoints run from the host with `uv run ...`.
 
 ## Start the stack
 
@@ -11,10 +11,6 @@ docker compose up -d
 Services:
 
 - PostgreSQL: `localhost:5432` (host port; see the override below)
-- MinIO API: `localhost:9000`
-- MinIO Console: `http://localhost:9001`
-
-The `minio-init` one-shot service creates the `reai-data` bucket automatically.
 
 ### Publish PostgreSQL on another host port
 
@@ -80,8 +76,7 @@ Key values in `.env.local.example`:
 
 - `POSTGRES_PORT=5432`
 - `DATABASE_URL=postgresql+psycopg2://reai:reai@localhost:${POSTGRES_PORT:-5432}/reai`
-- `MINIO_ENDPOINT=localhost:9000`
-- `MINIO_BUCKET=reai-data`
+- `OCI_BUCKET=reai-dev` (no keys: the client authenticates as the VM; never the production bucket)
 
 ## Bootstrap the database
 
@@ -111,7 +106,7 @@ PYTHONPATH=. uv run python scripts/cleanse_reviews.py --date YYYY-MM-DD
 
 Notes:
 
-- `crawl_reviews.py` uploads Bronze Parquet batches to MinIO and registers `ingestion_batch` rows.
+- `crawl_reviews.py` uploads Bronze Parquet batches to the OCI dev bucket and registers `ingestion_batch` rows.
 - `load_reviews.py` consumes those pending batches into PostgreSQL.
 - Replace `YYYY-MM-DD` with the Bronze partition date you actually crawled, or use a shell expression such as `$(date -I)` for today's partition.
 - Gold analyze/aggregate steps require a real `OPENAI_API_KEY`.
@@ -172,7 +167,7 @@ SELECT 'srv_daily_review_list', COUNT(*) FROM srv_daily_review_list WHERE date =
 - DataGrip / PostgreSQL:
   - `select count(*) from ingestion_batch;`
   - `select processing_status, count(*) from review_master_index group by 1 order by 1;`
-- MinIO Console:
+- OCI Console (Object Storage, bucket `reai-dev`) or `OCIStorageClient().list_objects(...)`:
   - Bronze objects under `bronze/app_reviews/...`
   - Silver objects under `silver/reviews/...`
 

@@ -324,7 +324,7 @@ class AppStoreCrawler(BaseCrawler):
         )
 
     def run(self) -> StoreCrawlSummary:
-        """크롤러 실행: 모든 앱 순회 후 하루치 단일 파일을 MinIO에 업로드하고 결과를 돌려준다.
+        """크롤러 실행: 모든 앱 순회 후 하루치 단일 파일을 객체 저장소에 업로드하고 결과를 돌려준다.
 
         앱 하나가 비거나(feed_empty) 중간 쪽이 빠지거나(gap) 실패한(error) 것은 경고다. 리뷰를
         하나도 못 읽은 앱(빈 피드, 또는 첫 리뷰 전에 실패한 요청)이 appstore.max_consecutive_empty_feeds
@@ -407,14 +407,14 @@ class AppStoreCrawler(BaseCrawler):
 
         if all_records:
             try:
-                _, count, s3_key = self.save_daily_batch(all_records, self._get_platform_type())
-                summary.storage_path = s3_key
-                if s3_key:
-                    self.logger.info(f"MinIO 업로드 완료: {count}개 리뷰 → {s3_key}")
+                _, count, object_key = self.save_daily_batch(all_records, self._get_platform_type())
+                summary.storage_path = object_key
+                if object_key:
+                    self.logger.info(f"객체 저장소 업로드 완료: {count}개 리뷰 → {object_key}")
                 else:
                     self.logger.info("Parquet 쓰기 비활성화 (ENABLE_PARQUET_WRITE=false) — 업로드 건너뜀")
             except ParquetWriteError as e:
-                self.logger.error(f"MinIO 업로드 실패: {e}")
+                self.logger.error(f"객체 저장소 업로드 실패: {e}")
                 raise
         else:
             self.logger.info("업로드할 신규 리뷰 없음")

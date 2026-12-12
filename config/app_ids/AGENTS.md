@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-11-26T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-11T00:00:00Z -->
 
 # config/app_ids
 
@@ -43,7 +43,7 @@ No test reads these files directly (`tests/conftest.py` defines a `sample_app_id
 no test uses it; the crawl tests write their own lists through `crawl_config`). There is no
 per-app crawl: `scripts/crawl_reviews.py` crawls every app in one list (`--store appstore` or
 `--store playstore`) or, by default, in both (`run_crawl` through `UnifiedCrawler`), uploading
-Bronze Parquet to MinIO and registering `ingestion_batch` rows. Run it only against the local stack
+Bronze Parquet to the OCI dev bucket and registering `ingestion_batch` rows. Run it only against the local stack
 (`docs/local-development.md`), and expect it to write a full batch there:
 
 ```bash

@@ -62,7 +62,7 @@ class ReviewMasterIndex(Base):
     )
     storage_path = Column(
         Text,
-        comment='Parquet 파일 경로 (MinIO 또는 로컬)'
+        comment='Parquet 파일 경로 (OCI Object Storage object key 또는 로컬)'
     )
     error_message = Column(
         Text,

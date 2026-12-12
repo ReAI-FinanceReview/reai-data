@@ -124,7 +124,7 @@ def test_post_aggregate_validation_fails_when_target_date_batch_is_pending(
     test_db_schema,
     monkeypatch,
 ):
-    storage_path = "s3://reai-data/bronze/post-aggregate/pending.parquet"
+    storage_path = "bronze/post-aggregate/pending.parquet"
     monkeypatch.setenv("DATABASE_URL", test_db_url)
     try:
         with test_db_engine.begin() as connection:
@@ -875,7 +875,7 @@ def _insert_review_master_index(
             "platform_review_id": platform_review_id,
             "reviewed_at": reviewed_at,
             "processing_status": processing_status,
-            "storage_path": f"s3://reai-data/bronze/post-aggregate/{review_id}.parquet",
+            "storage_path": f"bronze/post-aggregate/{review_id}.parquet",
             "retry_count": retry_count,
         },
     )
@@ -930,7 +930,7 @@ def _insert_complete_upstream_rows(
             ),
             {
                 "platform_app_id": f"post.aggregate.{app_id}",
-                "storage_path": f"s3://reai-data/bronze/post-aggregate/batch-{review_id}.parquet",
+                "storage_path": f"bronze/post-aggregate/batch-{review_id}.parquet",
                 "reviewed_at": reviewed_at,
             },
         )

@@ -4,7 +4,7 @@
 
 ## Purpose
 Korean financial-app review ETL and NLP analytics pipeline. It crawls App Store / Play Store
-reviews for 61 banking apps, lands them as Bronze Parquet in MinIO/S3, cleanses them to Silver,
+reviews for 61 banking apps, lands them as Bronze Parquet in OCI Object Storage, cleanses them to Silver,
 enriches them in the Gold layer (embeddings → ABSA → actionability/LLM summary), and aggregates
 into PostgreSQL fact tables plus a denormalized serving mart consumed by a dashboard backend.
 The medallion flow is orchestrated either by the Airflow DAG in `dags/` or by the step CLI
@@ -19,8 +19,8 @@ Parquet, while state, index, and analytics tables live in PostgreSQL (pgvector).
 | `uv.lock` | Locked dependency graph; install with `uv sync` (CI installs with `uv sync --frozen`, and a separate job runs `uv lock --check`) |
 | `.python-version` | Pins the interpreter to 3.12 |
 | `alembic.ini` | Alembic config (`script_location = alembic`, `prepend_sys_path = .`, UTC) |
-| `docker-compose.yml` | Local infra: PostgreSQL `pgvector/pgvector:pg17`, MinIO, bucket bootstrap; ports and env setup are in `docs/local-development.md` |
-| `docker-compose.test.yml` | Test infra: `test-postgres` on `${TEST_POSTGRES_PORT:-5433}`/testdb, `test-minio` on 9002/9003 |
+| `docker-compose.yml` | Local infra: PostgreSQL `pgvector/pgvector:pg17` only (object storage is the OCI dev bucket, `docs/oci-object-storage.md`); ports and env setup are in `docs/local-development.md` |
+| `docker-compose.test.yml` | Test infra: `test-postgres` on `${TEST_POSTGRES_PORT:-5433}`/testdb only; object storage tests use the OCI dev bucket (`TEST_OCI_BUCKET`) |
 | `.env.example` | The environment variables production code reads (Python outside `tests/`, `docker-compose.yml`, `${VAR}` placeholders in `config/*.yml`), most of them commented out with their default. Variables only tests read are in `tests/AGENTS.md`; the few given only in the shell are in `NOT_IN_TEMPLATE` of `tests/unit/test_env_templates.py`, which checks all three |
 | `.env.local.example` | Minimal local-stack env matching `docker-compose.yml` |
 | `reai.vuerd.json` | ERD source (vuerd format) for the physical schema |
@@ -66,6 +66,10 @@ Parquet, while state, index, and analytics tables live in PostgreSQL (pgvector).
   with the reason. Name the variable with a literal or a string constant of the same file (a module
   or class constant, or a dict of them), not a value from YAML or another module; a read the scan
   cannot resolve needs a `DYNAMIC_READS` entry naming its function.
+- Object storage is OCI Object Storage through `src/utils/oci_storage_client.py`, authenticated by
+  the VM's instance principal (no keys). That principal reaches the production bucket too, so never
+  point `OCI_BUCKET` or `TEST_OCI_BUCKET` at it; use the dev bucket. Buckets, policy, tests and the
+  smoke check: `docs/oci-object-storage.md`.
 - `OPENAI_API_KEY` is needed by the Gold analyze step (embedding generation fails without it,
   `src/gold/embedding_generator.py:155-158`; the action-analysis LLM summary is skipped) and by the
   `llm` department assigner (`src/gold/dept_assigner.py:611-614`). Crawl, load, cleanse, and
@@ -77,9 +81,10 @@ The suite tests against real PostgreSQL — SQLite substitutes and mocked databa
 (see `tests/conftest.py`). Start the Docker test database and run pytest as `tests/AGENTS.md`
 (Testing Requirements) describes; that file holds the one canonical command, and the other
 `AGENTS.md` files only name the modules to pass to it. Tests are split by what they need:
-`tests/unit/` runs with no service and `tests/integration/` needs the test database (the guard in
-`tests/unit/conftest.py` stops a unit run that collects a test using a service);
-`./tests/run.sh` runs both suites from `tests/tests.conf` and prints one line per suite.
+`tests/unit/` runs with no service, and `tests/integration/` needs the test database and, for its
+object storage tests, the OCI dev bucket named by `TEST_OCI_BUCKET` (without it those tests skip
+with the reason). The guard in `tests/unit/conftest.py` stops a unit run that collects a test using
+a service; `./tests/run.sh` runs both suites from `tests/tests.conf` and prints one line per suite.
 
 Markers registered by `pytest_configure` in `tests/conftest.py`: `slow`, `integration`,
 `requires_db`.
@@ -110,8 +115,8 @@ Root config and compose files are consumed by `src/`, `scripts/`, `dags/`, and `
 boundary is documented in `docs/backend-datamart-contract.md`.
 
 ### External
-`sqlalchemy` + `psycopg2-binary` + `pgvector` (PostgreSQL), `alembic` (migrations), `boto3`
-(MinIO/S3), `pyarrow` + `pandas` (Parquet), `pydantic` (schema validation), `openai`
+`sqlalchemy` + `psycopg2-binary` + `pgvector` (PostgreSQL), `alembic` (migrations), `oci`
+(OCI Object Storage, instance principal), `pyarrow` + `pandas` (Parquet), `pydantic` (schema validation), `openai`
 (embeddings/LLM), `konlpy` + `flashtext` + `emoji` (Korean text processing),
 `requests` (crawling; the Play reviews client is in-house, `src/crawlers/playstore_reviews.py`),
 `uuid6`, `pyyaml`, `python-dotenv`.

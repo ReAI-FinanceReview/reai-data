@@ -288,7 +288,7 @@ def _seed_analyzed_pipeline_rows(
                 "platform_review_id": platform_review_ids[idx],
                 "reviewed_at": reviewed_at[idx],
                 "storage_path": (
-                    "s3://reai-data/bronze/app_reviews/"
+                    "bronze/app_reviews/"
                     f"{TARGET_DATE.isoformat()}/{review_id}.parquet"
                 ),
             },

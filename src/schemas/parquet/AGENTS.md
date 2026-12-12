@@ -1,10 +1,10 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-11T00:00:00Z -->
 
 # src/schemas/parquet
 
 ## Purpose
-Pydantic schemas for the Parquet files that hold Bronze and Silver review data on MinIO/NAS. They
+Pydantic schemas for the Parquet files that hold Bronze and Silver review data on OCI Object Storage/NAS. They
 mirror the corresponding `schema_v4.sql` table structures. `AppReviewSchema` is the only validation
 Bronze files get; `ReviewPreprocessedSchema` is not used by production code, and Silver files are
 written unvalidated from the dicts `src/processing/cleanse.py` builds (`src/processing/cleanse.py:269`).
@@ -24,7 +24,7 @@ None.
 ## For AI Agents
 
 ### Working In This Directory
-- Field changes are a Parquet format change. Existing objects in MinIO were written with the old
+- Field changes are a Parquet format change. Existing objects in the bucket were written with the old
   shape, so adding a required field breaks reads of historical partitions — add optional fields with
   defaults, or plan a rewrite.
 - Keep these schemas aligned with `sql/schema_v4.sql` and the ORM models in `src/models/review.py` /
@@ -40,11 +40,11 @@ None.
 ```bash
 PYTHONPATH=. uv run pytest tests/unit/test_parquet_schemas.py tests/unit/test_parquet_writer.py -q
 ```
-No test compares the two stores' records field by field: `tests/unit/test_crawler_consistency.py` uses
+No test compares the two stores' records field by field: `tests/integration/test_crawler_consistency_integration.py` uses
 stand-in records rather than `AppReviewSchema`. For the Play Store, `tests/integration/test_bronze_loading.py`
 checks the `app_version` mapping, and `tests/integration/test_playstore_reviews_integration.py` runs
 `PlayStoreCrawler.run`
-into a real MinIO bucket and checks the Bronze record fields it writes.
+into the OCI dev bucket and checks the Bronze record fields it writes.
 
 ### Common Patterns
 Pydantic v2 `BaseModel` with `ConfigDict`, `Field(default_factory=...)` for generated values, and

@@ -97,7 +97,7 @@ def run_cleanse(target_date: str | None = None, config_path: str | None = None) 
         ReviewCleaningPipeline,
     )
     from src.utils.db_connector import DatabaseConnector
-    from src.utils.minio_client import MinIOClient
+    from src.utils.oci_storage_client import OCIStorageClient
 
     if target_date is not None:
         try:
@@ -109,7 +109,7 @@ def run_cleanse(target_date: str | None = None, config_path: str | None = None) 
 
     def _run():
         pipeline = ReviewCleaningPipeline(
-            minio_client=MinIOClient(),
+            storage=OCIStorageClient(),
             db_connector=(
                 DatabaseConnector(config_path) if config_path is not None else DatabaseConnector()
             ),

@@ -19,7 +19,7 @@ if str(_PROJECT_ROOT) not in sys.path:
 from dotenv import load_dotenv
 load_dotenv()
 
-from src.utils.minio_client import MinIOClient
+from src.utils.oci_storage_client import OCIStorageClient
 from src.utils.db_connector import DatabaseConnector
 from src.utils.logger import get_logger
 from src.processing.cleanse import PROFANITY_PATH, SYNONYMS_PATH, ReviewCleaningPipeline
@@ -36,7 +36,7 @@ def main():
     logger.info(f"Starting cleansing pipeline for date: {target_date}")
 
     pipeline = ReviewCleaningPipeline(
-        minio_client=MinIOClient(),
+        storage=OCIStorageClient(),
         db_connector=DatabaseConnector(),
         synonyms_path=SYNONYMS_PATH,
         profanity_path=PROFANITY_PATH,

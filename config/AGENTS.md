@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-10T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-11T00:00:00Z -->
 
 # config
 
@@ -58,10 +58,10 @@ environment variables, and `paths.yml` only references them via `${VARIABLE}` pl
   `global.delay_between_requests` that is not a number of at least 0), and
   `scripts/check_play_contract.py` exits 2 for it.
 - `output.*` in `crawler_config.yml` describes the legacy CSV dump path. The production Bronze and
-  Silver locations are not configured in this directory: their MinIO object keys are built in code
+  Silver locations are not configured in this directory: their object keys are built in code
   (`BaseCrawler.save_daily_batch` in `src/crawlers/base_crawler.py` writes `bronze/app_reviews/...`;
   `src/processing/cleanse.py:239-244,263-267` reads Bronze and writes `silver/reviews/...`) inside
-  the bucket named by `MINIO_BUCKET`.
+  the OCI Object Storage bucket named by `OCI_BUCKET`.
 - `paths.yml` and `PathResolver` / `get_medallion_paths()` are not used by any code under `src/`,
   `scripts/`, or `dags/` — only `tests/unit/test_path_resolver.py` imports them. Adding a location to
   `paths.yml` changes nothing at run time; change the code that builds the key instead. Do not
