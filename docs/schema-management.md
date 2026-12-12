@@ -4,13 +4,53 @@ This project now uses Alembic for versioned PostgreSQL schema changes while pres
 
 ## Baseline strategy
 
-sql/schema_v4.sql is the immutable Alembic baseline snapshot. The first Alembic revision is `20260430_0001`, named `schema_v4_baseline`, and its SQL snapshot matches `sql/schema_v4.sql` at the time Alembic was introduced.
+sql/schema_v4.sql is the immutable Alembic baseline snapshot. The base revision is `20261212_0000`, named `schema_baseline`, and its SQL file `alembic/versions/20261212_0000_schema_baseline.sql` is byte-identical to `sql/schema_v4.sql` (`tests/unit/test_alembic_config.py` checks it).
 
-Existing databases that were already created from `sql/schema_v4.sql` should not run the baseline DDL again. Mark them as versioned with:
+The baseline was frozen again once, before the production database was created (#178). That change squashed the original chain `20260430_0001` (schema v4) → `20260813_0002` (`reviews_assigned.assigner` and `UNIQUE (review_id, assigner)`) → `20261125_0003` (`SKIPPED` in `processing_status_type`) into the one base revision. A database built from the new base and one built through the old chain have the same structure: their `pg_dump --schema-only` output differs only in four comments that described storage the project no longer uses (the `app_reviews` and `reviews_preprocessed` table comments, the `review_master_index.storage_path` column comment and the `idx_review_master_index_storage_path` index comment). Revision numbers continue at `0004`.
+
+A database created from `sql/schema_v4.sql` directly must not run the baseline DDL again. Mark it as versioned with:
 
 ```bash
-PYTHONPATH=. uv run alembic stamp 20260430_0001
+PYTHONPATH=. uv run alembic stamp --purge 20261212_0000
 ```
+
+`--purge` clears `alembic_version` before stamping. A database that still records an old-chain revision needs it: this checkout no longer has those revision files, so a plain `alembic stamp` (and `alembic current`) fails with `Can't locate revision identified by '20261125_0003'`.
+
+### Moving a database from the old chain
+
+For a database at `20261125_0003`, such as the shared dev database:
+
+1. Check the revision (read-only): `SELECT version_num FROM alembic_version` returns `20261125_0003`. A database at `20260430_0001` or `20260813_0002` is first upgraded to `20261125_0003` from a checkout of the commit before #178 merged.
+2. Compare the structure with the base. Build a scratch database with `PYTHONPATH=. uv run alembic upgrade 20261212_0000` (`-x database_url=...` names the scratch database), then dump both and compare:
+
+   ```bash
+   pg_dump --schema-only --no-owner -d "$SCRATCH_URL" > base.sql
+   pg_dump --schema-only --no-owner -T 'srv_daily_review_list_*' -d "$TARGET_URL" > target.sql
+   diff base.sql target.sql
+   ```
+
+   `-T 'srv_daily_review_list_*'` leaves out the daily partitions the pipeline creates at run time. `pg_dump` 17.6 and later also print a random `\restrict` line in every dump; ignore it. Expected differences: the four storage comments above, and objects the database gained outside Alembic. On the shared dev database (2026-12-12) those are the `financial_terms` table and its sequence and the comment and privileges of the `public` schema. Any other difference is drift: resolve it before stamping.
+3. Stamp, with no other migration running: `PYTHONPATH=. uv run alembic stamp --purge 20261212_0000`.
+4. Optionally bring the four comments in line with the base:
+
+   ```sql
+   COMMENT ON TABLE app_reviews IS '리뷰 원본 데이터 (Bronze), 객체 저장소 Parquet 저장';
+   COMMENT ON TABLE reviews_preprocessed IS '전처리 후 데이터 (Silver), 객체 저장소 Parquet 저장';
+   COMMENT ON COLUMN review_master_index.storage_path IS 'Bronze Parquet 위치: 객체 저장소의 객체 키(bronze/app_reviews/...) 또는 로컬 파일 경로';
+   COMMENT ON INDEX idx_review_master_index_storage_path IS 'Tracks Orphan Parquet files when DB commit fails after the object storage write';
+   ```
+
+5. Apply later revisions with `PYTHONPATH=. uv run alembic upgrade head`, following their runbooks (next section).
+
+On the shared dev database, steps 3 to 5 write and need the user's approval first. Production is created after the squash and starts at `20261212_0000`.
+
+### Revision runbooks
+
+A revision that needs steps around `alembic upgrade` (a read-only pre-check, a backfill, an order with code deploys) has a runbook, linked here:
+
+| Revision | Runbook |
+|---|---|
+| (none yet) | |
 
 Empty databases can be created through Alembic with:
 
@@ -26,11 +66,11 @@ Local development can continue using:
 PYTHONPATH=. uv run python scripts/bootstrap_db.py
 ```
 
-The bootstrap command resets the local `public` schema, applies `sql/schema_v4.sql`, loads required seed SQL, stamps revision `20260430_0001`, and applies any later Alembic revisions to `head`.
+The bootstrap command resets the local `public` schema, applies `sql/schema_v4.sql`, loads required seed SQL, stamps revision `20261212_0000`, and applies any later Alembic revisions to `head`.
 
 ## Future schema changes
 
-New schema changes should be made as Alembic revisions instead of direct edits to `sql/schema_v4.sql`.
+New schema changes should be made as Alembic revisions instead of direct edits to `sql/schema_v4.sql`. The one exception is freezing the baseline again (as #178 did): a change of its own, reviewed with the `pg_dump --schema-only` comparison above as its evidence.
 
 Use this workflow:
 

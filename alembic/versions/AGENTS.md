@@ -1,11 +1,11 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-12T00:00:00Z -->
 
 # alembic/versions
 
 ## Purpose
-Migration revision scripts. The chain starts at the schema v4 baseline, which replays the frozen
-`sql/schema_v4.sql` snapshot so an empty database can be built entirely through Alembic while
+Migration revision scripts. The chain starts at the base revision `20261212_0000`, which replays the
+frozen `sql/schema_v4.sql` snapshot so an empty database can be built entirely through Alembic while
 existing databases are stamped at the same revision instead of re-running the DDL. Later revisions
 carry real schema changes on top of it.
 
@@ -13,10 +13,8 @@ carry real schema changes on top of it.
 
 | File | Description |
 |------|-------------|
-| `20260430_0001_schema_v4_baseline.py` | Revision `20260430_0001`, `down_revision = None`. `upgrade()` executes the sibling `.sql` file through the raw DBAPI cursor; `downgrade()` intentionally raises |
-| `20260430_0001_schema_v4_baseline.sql` | The immutable DDL snapshot matching `sql/schema_v4.sql` at the time Alembic was introduced |
-| `20260813_0002_reviews_assigned_review_id_unique.py` | Revision `20260813_0002`, `down_revision = 20260430_0001`. Adds the `assigner` discriminator column (default `'rule'` for pre-existing rows) and the `(review_id, assigner)` unique constraint that makes assignment re-runs UPSERT. It deliberately does not delete pre-existing duplicates — the constraint fails instead, leaving the choice to the data owner |
-| `20261125_0003_processing_status_skipped.py` | Revision `20261125_0003`, `down_revision = 20260813_0002`. Adds `SKIPPED` to `processing_status_type` inside an autocommit block (issue #94). `downgrade()` recreates the type without it and refuses while any row is `SKIPPED` |
+| `20261212_0000_schema_baseline.py` | Revision `20261212_0000`, `down_revision = None`: the only base. `upgrade()` executes the sibling `.sql` file through the raw DBAPI cursor; `downgrade()` intentionally raises. It squashed the original chain `20260430_0001` (schema v4) → `20260813_0002` (`reviews_assigned.assigner` default `'rule'`, `UNIQUE (review_id, assigner)`) → `20261125_0003` (`SKIPPED` in `processing_status_type`) before the production database was created (#178); `pg_dump --schema-only` of the two differs only in four storage comments (`docs/schema-management.md`) |
+| `20261212_0000_schema_baseline.sql` | The immutable DDL snapshot, byte-identical to `sql/schema_v4.sql` |
 
 ## Subdirectories
 None.
@@ -25,7 +23,10 @@ None.
 
 ### Working In This Directory
 - The baseline pair is frozen. Do not edit either file — a change would desynchronize databases
-  already stamped at `20260430_0001`.
+  already stamped at `20261212_0000`.
+- Numbering continues at `0004` after the squash. A database that still records `20260430_0001`,
+  `20260813_0002` or `20261125_0003` is moved with `alembic stamp --purge 20261212_0000` after the
+  schema comparison in `docs/schema-management.md` ("Moving a database from the old chain").
 - Downgrade past the baseline is unsupported by design; the documented recovery for local databases
   is `PYTHONPATH=. uv run python scripts/bootstrap_db.py`.
 - New revisions must set `down_revision` to the current head and keep the single-head invariant that

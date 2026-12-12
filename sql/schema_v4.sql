@@ -2,9 +2,9 @@
 -- DATABASE INITIALIZATION - Schema v4
 -- ========================================
 -- File: schema_v4.sql
--- Date: 2026-03-05
+-- Date: 2026-03-05 (Alembic 기준으로 다시 고정: 2026-12-12, #178)
 -- Description: Financial App Review ETL Pipeline Schema (v4)
--- Architecture: Hybrid Storage (PostgreSQL + MinIO/NAS Parquet)
+-- Architecture: Hybrid Storage (PostgreSQL + 객체 저장소 Parquet)
 --               Bronze → Silver → Gold → Data Mart layers
 --
 -- Changes from v3:
@@ -32,7 +32,7 @@ CREATE EXTENSION IF NOT EXISTS "vector";
 CREATE TYPE platform_type AS ENUM ('APPSTORE', 'PLAYSTORE');
 CREATE TYPE app_type AS ENUM ('CONSUMER', 'CORPORATE', 'GLOBAL');
 CREATE TYPE analysis_status_type AS ENUM ('PENDING', 'PROCESSING', 'SUCCESS', 'FAILED');
-CREATE TYPE processing_status_type AS ENUM ('RAW', 'CLEANED', 'ANALYZED', 'FAILED');
+CREATE TYPE processing_status_type AS ENUM ('RAW', 'CLEANED', 'ANALYZED', 'FAILED', 'SKIPPED');
 CREATE TYPE category_type AS ENUM ('USABILITY', 'STABILITY', 'DESIGN', 'CUSTOMER_SUPPORT', 'SPEED');
 CREATE TYPE ingestion_batch_status_type AS ENUM (
     'PENDING', 'LOADED', 'FAILED', 'RETRYING', 'DEAD_LETTER'
@@ -144,9 +144,9 @@ COMMENT ON COLUMN review_master_index.platform_review_id IS '플랫폼 원본 �
 COMMENT ON COLUMN review_master_index.platform_type IS 'PLAYSTORE | APPSTORE';
 COMMENT ON COLUMN review_master_index.review_created_at IS '리뷰 작성 시각 (플랫폼 기준)';
 COMMENT ON COLUMN review_master_index.ingested_at IS '수집 시각';
-COMMENT ON COLUMN review_master_index.processing_status IS 'RAW (Bronze Parquet 저장 완료) / CLEANED (Silver 전처리 완료) / ANALYZED (Gold 분석 완료) / FAILED (실패)';
+COMMENT ON COLUMN review_master_index.processing_status IS 'RAW (Bronze Parquet 저장 완료) / CLEANED (Silver 전처리 완료) / ANALYZED (Gold 분석 완료) / FAILED (실패) / SKIPPED (규칙 기반 분석 불가, 종결 — 사유는 error_message 의 skip:<사유>)';
 COMMENT ON COLUMN review_master_index.parquet_written_at IS 'Parquet 쓰기 성공 시각';
-COMMENT ON COLUMN review_master_index.storage_path IS 'MinIO object storage path (s3://bucket/path/file.parquet)';
+COMMENT ON COLUMN review_master_index.storage_path IS 'Bronze Parquet 위치: 객체 저장소의 객체 키(bronze/app_reviews/...) 또는 로컬 파일 경로';
 COMMENT ON COLUMN review_master_index.error_message IS '실패 사유 (downstream 처리 에러 메시지)';
 COMMENT ON COLUMN review_master_index.retry_count IS '재시도 횟수 (downstream 처리 실패 전용)';
 COMMENT ON COLUMN review_master_index.is_active IS '활성 상태 (T / F)';
@@ -194,7 +194,7 @@ COMMENT ON COLUMN ingestion_batch.updated_at IS '배치 상태 수정 시각';
 COMMENT ON COLUMN ingestion_batch.loaded_at IS 'DB 적재 완료 시각';
 
 -- ----------------------------------------
--- App Reviews (Bronze - NAS Parquet)
+-- App Reviews (Bronze - 객체 저장소 Parquet)
 -- ----------------------------------------
 
 CREATE TABLE app_reviews
@@ -216,7 +216,7 @@ CREATE TABLE app_reviews
   reply_comment      TEXT
 );
 
-COMMENT ON TABLE app_reviews IS '리뷰 원본 데이터 (Bronze), NAS Parquet 저장';
+COMMENT ON TABLE app_reviews IS '리뷰 원본 데이터 (Bronze), 객체 저장소 Parquet 저장';
 COMMENT ON COLUMN app_reviews.id IS 'Auto-increment surrogate key (in addition to UUID review_id) for efficient sequential scanning';
 COMMENT ON COLUMN app_reviews.review_id IS 'Global ID (UUID v7)';
 COMMENT ON COLUMN app_reviews.app_id IS '앱 ID';
@@ -234,7 +234,7 @@ COMMENT ON COLUMN app_reviews.is_reply IS '개발자 답글 여부 (T / F)';
 COMMENT ON COLUMN app_reviews.reply_comment IS '개발자 답글 내용';
 
 -- ----------------------------------------
--- Reviews Preprocessed (Silver - NAS Parquet)
+-- Reviews Preprocessed (Silver - 객체 저장소 Parquet)
 -- ----------------------------------------
 
 CREATE TABLE reviews_preprocessed
@@ -247,7 +247,7 @@ CREATE TABLE reviews_preprocessed
   updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-COMMENT ON TABLE reviews_preprocessed IS '전처리 후 데이터 (Silver), NAS Parquet 저장';
+COMMENT ON TABLE reviews_preprocessed IS '전처리 후 데이터 (Silver), 객체 저장소 Parquet 저장';
 COMMENT ON COLUMN reviews_preprocessed.review_id IS 'Global ID (UUID v7)';
 COMMENT ON COLUMN reviews_preprocessed.app_review_id IS 'Global ID (UUID v7) - same as app_reviews.review_id, links preprocessed data back to Bronze layer';
 COMMENT ON COLUMN reviews_preprocessed.platform_review_id IS '플랫폼 원본 리뷰 ID';
@@ -342,7 +342,9 @@ CREATE TABLE reviews_assigned
   try_number        INT,
   created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  PRIMARY KEY (assigned_id)
+  assigner          TEXT        NOT NULL DEFAULT 'rule',
+  PRIMARY KEY (assigned_id),
+  CONSTRAINT uq_reviews_assigned_review_id_assigner UNIQUE (review_id, assigner)
 );
 
 COMMENT ON TABLE reviews_assigned IS '최종 처리 부서 할당 (Gold - DB)';
@@ -356,6 +358,7 @@ COMMENT ON COLUMN reviews_assigned.is_failed IS '성공여부';
 COMMENT ON COLUMN reviews_assigned.try_number IS '몇번째 시도 만에 성공했는지 기록';
 COMMENT ON COLUMN reviews_assigned.created_at IS '생성일';
 COMMENT ON COLUMN reviews_assigned.updated_at IS '수정일';
+COMMENT ON COLUMN reviews_assigned.assigner IS '배정기 식별자 (rule, llm) - 같은 리뷰에 배정기별 1행';
 
 -- ----------------------------------------
 -- Organizations (Hierarchy - TEXT)
@@ -702,10 +705,10 @@ CREATE INDEX idx_review_master_index_platform_type ON review_master_index(platfo
 CREATE INDEX idx_review_master_index_review_created_at ON review_master_index(review_created_at);
 CREATE INDEX idx_review_master_index_parquet_written ON review_master_index(parquet_written_at) WHERE parquet_written_at IS NOT NULL;
 
--- Phase 3: MinIO storage path tracking
+-- Phase 3: Parquet storage path tracking
 CREATE INDEX idx_review_master_index_storage_path ON review_master_index(storage_path) WHERE storage_path IS NOT NULL;
 
-COMMENT ON INDEX idx_review_master_index_storage_path IS 'Tracks Orphan Parquet files when DB commit fails after NAS write';
+COMMENT ON INDEX idx_review_master_index_storage_path IS 'Tracks Orphan Parquet files when DB commit fails after the object storage write';
 
 -- Ingestion batch indexes
 CREATE INDEX idx_ingestion_batch_status ON ingestion_batch(status);

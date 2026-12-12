@@ -8,7 +8,7 @@ ANALYZED 상태 리뷰를 organizations 의 담당 부서에 배정하고 review
 - ``LLMAssigner``: 같은 후보를 받아 LLM 이 하나를 고른다.
 
 배정 단위는 리뷰 1건 = reviews_assigned 1행이고, 재실행 시 review_id 기준
-UPSERT 한다(리비전 20260813_0002 가 UNIQUE 제약을 건다).
+UPSERT 한다(기준 스키마가 UNIQUE 제약을 건다. 원래 리비전 20260813_0002).
 
 assigned_dept 에는 org_name 이 아니라 **org_id** 를 넣으며, 하위 조직을 배정할
 때는 상위 경로를 함께 담는다. org_id 는 하이픈 구분 계층이다: ``1``, ``1-1``,

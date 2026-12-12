@@ -1,10 +1,17 @@
 from pathlib import Path
 import configparser
+import re
 import tomllib
+
+from src.bootstrap_db import ALEMBIC_BASELINE_REVISION
 
 
 ROOT = Path(__file__).resolve().parents[2]
-BASELINE_REVISION = "20260430_0001"
+VERSIONS = ROOT / "alembic" / "versions"
+BASELINE_FILE_STEM = f"{ALEMBIC_BASELINE_REVISION}_schema_baseline"
+# Storage the project no longer uses (#149 moved object storage to OCI). The baseline must not
+# describe it (#178).
+RETIRED_STORAGE = re.compile(r"\b(?:MinIO|S3|NAS)\b|s3://", re.IGNORECASE)
 
 
 def test_alembic_dependency_is_declared():
@@ -37,27 +44,41 @@ def test_alembic_env_disables_autogenerate_until_metadata_alignment():
     assert 'config.attributes.get("database_url")' in env_py
 
 
-def test_baseline_revision_file_exists_and_is_head():
-    revision_path = ROOT / "alembic" / "versions" / "20260430_0001_schema_v4_baseline.py"
+def test_baseline_revision_file_exists_and_is_the_only_base():
+    from alembic.script import ScriptDirectory
+
+    revision_path = VERSIONS / f"{BASELINE_FILE_STEM}.py"
     content = revision_path.read_text()
 
-    assert f'revision = "{BASELINE_REVISION}"' in content
+    assert f'revision = "{ALEMBIC_BASELINE_REVISION}"' in content
     assert "down_revision = None" in content
-    assert "20260430_0001_schema_v4_baseline.sql" in content
+    assert f"{BASELINE_FILE_STEM}.sql" in content
+    # The squash (#178) left one root: every later revision descends from the bootstrap baseline.
+    assert ScriptDirectory(str(ROOT / "alembic")).get_bases() == [ALEMBIC_BASELINE_REVISION]
 
 
-def test_baseline_sql_snapshot_matches_schema_v4_at_adoption():
-    baseline_sql = ROOT / "alembic" / "versions" / "20260430_0001_schema_v4_baseline.sql"
+def test_baseline_sql_snapshot_matches_schema_v4():
+    baseline_sql = VERSIONS / f"{BASELINE_FILE_STEM}.sql"
     schema_v4 = ROOT / "sql" / "schema_v4.sql"
 
     assert baseline_sql.read_text() == schema_v4.read_text()
+
+
+def test_baseline_names_no_retired_storage():
+    for path in (VERSIONS / f"{BASELINE_FILE_STEM}.sql", VERSIONS / f"{BASELINE_FILE_STEM}.py"):
+        found = [
+            f"{number}: {line.strip()}"
+            for number, line in enumerate(path.read_text().splitlines(), start=1)
+            if RETIRED_STORAGE.search(line)
+        ]
+        assert found == [], f"{path.name} still names retired storage: {found}"
 
 
 def test_schema_management_docs_define_migration_workflow_and_seed_ownership():
     content = (ROOT / "docs" / "schema-management.md").read_text()
 
     assert "sql/schema_v4.sql is the immutable Alembic baseline snapshot" in content
-    assert "uv run alembic stamp 20260430_0001" in content
+    assert f"uv run alembic stamp --purge {ALEMBIC_BASELINE_REVISION}" in content
     assert "uv run alembic revision -m" in content
     assert "uv run alembic revision --autogenerate" not in content
     assert "uv run alembic upgrade head" in content

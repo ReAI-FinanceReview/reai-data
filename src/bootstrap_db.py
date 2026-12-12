@@ -15,7 +15,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL, Engine, make_url
 
 
-ALEMBIC_BASELINE_REVISION = "20260430_0001"
+ALEMBIC_BASELINE_REVISION = "20261212_0000"
 
 SQL_FILE_ORDER = (
     "schema_v4.sql",

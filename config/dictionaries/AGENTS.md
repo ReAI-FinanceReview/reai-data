@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-12T00:00:00Z -->
 
 # config/dictionaries
 
@@ -60,7 +60,7 @@ None.
   again.
 - `stopwords.txt` is referenced only in prose (`src/schemas/parquet/review_preprocessed.py:24`
   describes stopword removal). Confirm the actual consumer before assuming it is live.
-- The DB also has `synonyms` and `profanities` tables (`sql/schema_v4.sql:389,414`; models in
+- The DB also has `synonyms` and `profanities` tables (`sql/schema_v4.sql:392,417`; models in
   `src/models/dictionary.py`). `FinancialTerm` (`financial_terms`) exists only as an ORM model — no
   DDL creates it, so querying it fails. These files are the file-based path used by the cleansing
   CLI; keep the two in mind when changing either. The `profanities` table has no tag or match-mode

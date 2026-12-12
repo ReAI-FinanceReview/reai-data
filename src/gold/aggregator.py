@@ -27,7 +27,7 @@ from src.utils.db_connector import DatabaseConnector
 from src.utils.logger import get_logger
 
 # 서빙 마트에 노출할 배정기. reviews_assigned 는 리뷰당 배정기별 1행을 담으므로
-# (리비전 20260813_0002) 필터가 없으면 나중에 INSERT 된 쪽이 마트를 결정하고,
+# (기준 스키마의 UNIQUE, 원래 리비전 20260813_0002) 필터가 없으면 나중에 INSERT 된 쪽이 마트를 결정하고,
 # 실패 행이 정상 배정을 가린다.
 #
 # 규칙 베이스라인이 기본이고, LLM 배정으로 노출을 바꾸는 것은 재배포가 아니라

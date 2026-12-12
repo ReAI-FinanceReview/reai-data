@@ -112,6 +112,8 @@ def _apply_migrations(database_url: str) -> None:
     from alembic.script import ScriptDirectory
     from sqlalchemy import create_engine
 
+    from src.bootstrap_db import ALEMBIC_BASELINE_REVISION
+
     config = Config(str(Path(__file__).parent.parent / "alembic.ini"))
     config.attributes["database_url"] = database_url
 
@@ -125,7 +127,7 @@ def _apply_migrations(database_url: str) -> None:
     if current == head:
         return
 
-    command.stamp(config, "20260430_0001", purge=True)
+    command.stamp(config, ALEMBIC_BASELINE_REVISION, purge=True)
     command.upgrade(config, "head")
 
 

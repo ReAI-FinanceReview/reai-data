@@ -105,7 +105,7 @@ def test_enum_values_correct(test_db_session):
         """
     ))
     status_values = {row[0] for row in result}
-    # SKIPPED 는 Alembic 20261125_0003 이 추가한다 (스키마 픽스처가 head 까지 마이그레이션)
+    # SKIPPED 는 기준 스키마에 있다 (원래 리비전 20261125_0003, #178 에서 기준에 합침)
     assert status_values == {'RAW', 'CLEANED', 'ANALYZED', 'FAILED', 'SKIPPED'}
 
 

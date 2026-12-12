@@ -21,7 +21,7 @@ class ReviewAssigned(Base):
     """
     __tablename__ = 'reviews_assigned'
 
-    # 리비전 20260813_0002. 재실행이 같은 행을 UPSERT 하도록 하고, 규칙/LLM 배정
+    # 기준 스키마(원래 리비전 20260813_0002). 재실행이 같은 행을 UPSERT 하도록 하고, 규칙/LLM 배정
     # 결과가 서로를 덮어쓰지 않게 배정기까지 포함해 유일성을 건다.
     __table_args__ = (
         UniqueConstraint('review_id', 'assigner', name='uq_reviews_assigned_review_id_assigner'),

@@ -6,10 +6,10 @@ This document defines the first-pass backend-facing physical table contract for 
 
 | Table | Backend use | Contract owner | Source evidence |
 |---|---|---|---|
-| `fact_service_review_daily` | Service summary dashboard metrics by date, service, and platform | Data pipeline / backend integration | `sql/schema_v4.sql:476-501`, `src/models/fact_service_review_daily.py:13-39`, `src/gold/aggregator.py:275-319` |
-| `fact_service_aspect_daily` | Keyword/aspect trend and cloud metrics | Data pipeline / backend integration | `sql/schema_v4.sql:507-522`, `src/models/fact_service_aspect_daily.py:12-28`, `src/gold/aggregator.py:321-345` |
-| `fact_category_radar_scores` | Category radar chart metrics | Data pipeline / backend integration | `sql/schema_v4.sql:528-543`, `src/models/fact_category_radar_scores.py:15-36`, `src/gold/aggregator.py:347-371` |
-| `srv_daily_review_list` | Hot review-list serving table | Data pipeline / backend integration | `sql/schema_v4.sql:553-584`, `src/models/srv_daily_review_list.py:16-49`, `src/gold/aggregator.py:373-420` |
+| `fact_service_review_daily` | Service summary dashboard metrics by date, service, and platform | Data pipeline / backend integration | `sql/schema_v4.sql:479-504`, `src/models/fact_service_review_daily.py:13-39`, `src/gold/aggregator.py:275-319` |
+| `fact_service_aspect_daily` | Keyword/aspect trend and cloud metrics | Data pipeline / backend integration | `sql/schema_v4.sql:510-525`, `src/models/fact_service_aspect_daily.py:12-28`, `src/gold/aggregator.py:321-345` |
+| `fact_category_radar_scores` | Category radar chart metrics | Data pipeline / backend integration | `sql/schema_v4.sql:531-546`, `src/models/fact_category_radar_scores.py:15-36`, `src/gold/aggregator.py:347-371` |
+| `srv_daily_review_list` | Hot review-list serving table | Data pipeline / backend integration | `sql/schema_v4.sql:556-587`, `src/models/srv_daily_review_list.py:16-49`, `src/gold/aggregator.py:373-420` |
 
 Out of scope for this handoff:
 
@@ -28,7 +28,7 @@ Out of scope for this handoff:
 
 ### Referential behavior
 
-All four contract tables currently reference `app_service(service_id)` with `ON DELETE CASCADE` in `sql/schema_v4.sql:641-667`. Backend consumers should treat service deletion as removing matching mart rows. Changing or removing this cascade behavior is backend-impacting.
+All four contract tables currently reference `app_service(service_id)` with `ON DELETE CASCADE` in `sql/schema_v4.sql:644-670`. Backend consumers should treat service deletion as removing matching mart rows. Changing or removing this cascade behavior is backend-impacting.
 
 ### TTL/partition retention
 
