@@ -297,23 +297,20 @@ def test_bootstrap_refuses_before_dropping_anything(
     monkeypatch, test_db_schema, test_db_engine, test_db_url
 ):
     """With the test server's name left out of bootstrap's allowlist, bootstrap must stop before
-    DROP SCHEMA: the session schema is still there afterwards."""
+    it drops the schema: a table bootstrap never creates is still there afterwards. (Tables
+    bootstrap creates would be back even if it had dropped the schema and refused later.)"""
     if not is_local_database_url(make_url(test_db_url)):
         pytest.skip("bootstrap safety test requires a local PostgreSQL target")
     monkeypatch.setattr(bootstrap_module, "BOOTSTRAP_CLUSTER_NAMES", frozenset({DEV_CLUSTER_NAME}))
 
+    _create_sentinel(test_db_engine)
     try:
         with pytest.raises(bootstrap_module.BootstrapError, match=f"cluster_name is {TEST_CLUSTER_NAME!r}"):
             bootstrap_module.bootstrap_database(test_db_url, stdout=lambda message: None)
 
-        with test_db_engine.connect() as conn:
-            assert conn.execute(text("SELECT to_regclass('public.review_master_index')")).scalar_one()
-            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+        assert _sentinel_survived(test_db_engine), "bootstrap dropped the schema before it refused"
     finally:
-        with test_db_engine.connect() as conn:
-            dropped = conn.execute(text("SELECT to_regclass('public.review_master_index')")).scalar_one() is None
-        if dropped:  # a broken guard must not take the rest of the session with it
-            _reset_schema(test_db_engine)
+        _drop_sentinel_or_reset(test_db_engine)
 
 
 # A child pytest session whose list leaves out reai-test, so this reai-test server stands in for a
