@@ -74,16 +74,21 @@ match `.python-version`. The JRE is the exception: `apt-get` installs the curren
 `default-jre-headless` of the base image's Debian release, so two builds of the same commit can
 differ in the JRE's patch version.
 
-Build from the repository root, on the arm64 VM. Sending a commit as the context keeps untracked
-and uncommitted files out of the image:
+Build on the arm64 VM from a clean export of the commit, so that untracked and uncommitted files
+stay out of the image:
 
 ```bash
-git archive HEAD | docker build -t reai-data:<tag> -
+context=$(mktemp -d)
+git archive HEAD | tar -x -C "$context"
+docker build -t reai-data:<tag> "$context"
 ```
 
-`docker build -t reai-data:<tag> .` also works, but sends the working tree: an untracked file in
-`src/`, `scripts/`, `config/`, `alembic/` or `dags/` reaches the image unless `.dockerignore`
-excludes it.
+Do not pipe the archive straight into `docker build -t reai-data:<tag> -`: Docker does not apply
+`.dockerignore` to a tar context read from stdin (seen with Docker 29.6, where the `AGENTS.md`
+files and the init-dir service scripts reached the image that way). `docker build -t
+reai-data:<tag> .` from the repository root applies `.dockerignore` but sends the working tree, so
+an untracked file in `src/`, `scripts/`, `config/`, `alembic/` or `dags/` reaches the image unless
+`.dockerignore` excludes it.
 
 To move a pin, pass it once with `--build-arg` to try it, then change the ARG default in the same
 change as any fix it needs. The base image is a multi-architecture image, so the same command
