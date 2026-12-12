@@ -32,11 +32,14 @@ ENV PROJECT_ROOT=/opt/reai-data
 ENV PYTHON_BIN=${PROJECT_ROOT}/.venv/bin/python
 
 # Dependencies only, from the committed lock: the project is not an installable package (tasks
-# run with PYTHONPATH=.). VIRTUAL_ENV, which points at Airflow's venv, is unset so that uv never
+# run with PYTHONPATH=.), and --locked fails the build when uv.lock no longer matches
+# pyproject.toml. The pinned uv is mounted outside PATH and called by that path: the base image
+# ships its own uv in /home/airflow/.local/bin, which comes first on PATH, so a bare `uv` would
+# run that one instead. VIRTUAL_ENV, which points at Airflow's venv, is unset so that uv never
 # looks at it. UV_NO_CACHE puts the downloads in a temporary folder, and the tmpfs on /tmp keeps
 # that folder and uv's lock files out of the layer.
 COPY pyproject.toml uv.lock ${PROJECT_ROOT}/
-RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
+RUN --mount=from=uv,source=/uv,target=/opt/uv/uv \
     --mount=type=tmpfs,target=/tmp \
     cd "${PROJECT_ROOT}" \
     && env -u VIRTUAL_ENV \
@@ -45,7 +48,7 @@ RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
         UV_COMPILE_BYTECODE=1 \
         UV_LINK_MODE=copy \
         UV_NO_CACHE=1 \
-        uv sync --frozen --no-dev --no-install-project
+        /opt/uv/uv sync --locked --no-dev --no-install-project
 
 # Run-time code only. .dockerignore keeps everything else, and any .env, out of the context.
 COPY alembic.ini ${PROJECT_ROOT}/
@@ -55,6 +58,10 @@ COPY scripts/ ${PROJECT_ROOT}/scripts/
 COPY src/ ${PROJECT_ROOT}/src/
 # The DAG goes to Airflow's DAG folder, so the DAG and the scripts it calls ship as one image.
 COPY dags/ ${AIRFLOW_HOME}/dags/
+
+# The code is root-owned, so the airflow user cannot write __pycache__ next to it; compile it here
+# so that tasks do not compile the imported modules again on every run.
+RUN "${PYTHON_BIN}" -m compileall -q "${PROJECT_ROOT}/src" "${PROJECT_ROOT}/scripts" "${PROJECT_ROOT}/alembic"
 
 # Tasks run from PROJECT_ROOT and write under it: the logger's logs/ (config/logging_config.yml)
 # and the crawler's output folders in data/ (output.base_directory in config/crawler_config.yml).

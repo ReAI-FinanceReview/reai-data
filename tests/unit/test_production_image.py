@@ -14,7 +14,8 @@ DOCKERIGNORE = ROOT / ".dockerignore"
 # Never in the build context: secrets, git data, local environments, tests, docs, data and logs.
 NEVER_IN_CONTEXT = (".env", ".git", ".venv", "tests", "docs", "data", "logs")
 # Must win inside the re-included folders too, so they come after the last re-include.
-EXCLUDED_EVERYWHERE = ("**/.env", "**/.env.*")
+EXCLUDED_EVERYWHERE = ("**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*credential*")
+UV_MOUNT = re.compile(r"--mount=from=uv,source=/uv,target=(\S+)")
 ARG_LINE = re.compile(r"^ARG (\w+)=(\S+)$", re.MULTILINE)
 ENV_LINE = re.compile(r"^ENV (\w+)=", re.MULTILINE)
 FROM_LINE = re.compile(r"^FROM (\S+)", re.MULTILINE)
@@ -29,6 +30,19 @@ def _ignore_patterns() -> list[str]:
 
 def _dockerfile_args() -> dict[str, str]:
     return dict(ARG_LINE.findall(DOCKERFILE.read_text()))
+
+
+def _instructions() -> list[str]:
+    """Dockerfile instructions with their continuation lines joined, comments left out."""
+    joined, current = [], ""
+    for line in DOCKERFILE.read_text().splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        current += " " + line.strip().removesuffix("\\")
+        if not line.rstrip().endswith("\\"):
+            joined.append(current.strip())
+            current = ""
+    return joined
 
 
 def test_dockerignore_is_an_allowlist_of_what_the_dockerfile_copies():
@@ -62,6 +76,18 @@ def test_base_and_uv_images_are_pinned_through_args():
     assert re.fullmatch(r"apache/airflow:\d+\.\d+\.\d+-python\d+\.\d+", args["AIRFLOW_IMAGE"])
     assert re.fullmatch(r"ghcr\.io/astral-sh/uv:\d+\.\d+\.\d+", args["UV_IMAGE"])
     assert froms == ["${UV_IMAGE}", "${AIRFLOW_IMAGE}"], "every image comes from a pinned ARG"
+
+
+def test_venv_is_built_by_the_pinned_uv_from_the_lock():
+    """The base image has its own uv first on PATH, so the mounted one is called by its path."""
+    runs = [i for i in _instructions() if i.startswith("RUN ") and UV_MOUNT.search(i)]
+    assert len(runs) == 1, "exactly one RUN mounts the uv binary from the UV_IMAGE stage"
+    run = runs[0]
+    target = UV_MOUNT.search(run).group(1)
+    calls = [w for w in run.split() if not w.startswith("--") and (w == "uv" or w.endswith("/uv"))]
+
+    assert calls == [target], f"call uv only as {target}, the mount target: {calls}"
+    assert f"{target} sync --locked " in run, "sync with --locked so a stale lock fails the build"
 
 
 def test_project_venv_uses_the_python_of_python_version():

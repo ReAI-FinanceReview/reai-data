@@ -14,16 +14,23 @@ this repository yet.
 | Part | Where | Notes |
 |------|-------|-------|
 | Airflow | the base image, `AIRFLOW_IMAGE` (`apache/airflow:<version>-python3.12`) | Its own venv in `/home/airflow/.local` (the image's default `python`), user `airflow` (UID 50000, group 0) |
-| JRE for konlpy `Okt` | Debian's `default-jre-headless` (openjdk-21 on the base image's Debian 13) | `JAVA_HOME=/usr/lib/jvm/default-java`, the same link on every architecture. Without a JVM, ABSA drops to dictionary matching with only a log warning (`src/AGENTS.md`) |
-| Project venv | `/opt/reai-data/.venv` | `uv sync --frozen --no-dev --no-install-project` from the committed `uv.lock`, on the base image's own Python 3.12 (`PROJECT_PYTHON`), bytecode compiled. Dependencies only: the project is not a package, and tasks run with `PYTHONPATH=.` |
-| Run-time code | `/opt/reai-data`: `src/`, `scripts/`, `config/`, `alembic/`, `alembic.ini` | Root-owned. `alembic/` is there so migrations can run from the image against the database given at run time. `sql/` (only the local bootstrap reads it), `tests/` and `docs/` are not |
+| JRE for konlpy `Okt` | Debian's `default-jre-headless` (openjdk-21 on the base image's Debian 13) | `JAVA_HOME=/usr/lib/jvm/default-java`, the same link on every architecture. Not version-pinned: it is whatever the base image's Debian repositories hold at build time (see Size for the version a build installed). Without a JVM, ABSA drops to dictionary matching with only a log warning (`src/AGENTS.md`) |
+| Project venv | `/opt/reai-data/.venv` | `uv sync --locked --no-dev --no-install-project` from the committed `uv.lock` (a lock that no longer matches `pyproject.toml` fails the build), by the uv of `UV_IMAGE`, on the base image's own Python 3.12 (`PROJECT_PYTHON`), bytecode compiled. Dependencies only: the project is not a package, and tasks run with `PYTHONPATH=.` |
+| Run-time code | `/opt/reai-data`: `src/`, `scripts/`, `config/`, `alembic/`, `alembic.ini` | Root-owned, so `src/`, `scripts/` and `alembic/` are compiled to bytecode at build time (the airflow user cannot write `__pycache__` there). `alembic/` is there so migrations can run from the image against the database given at run time. `sql/` (only the local bootstrap reads it), `tests/` and `docs/` are not |
 | The DAG | `${AIRFLOW_HOME}/dags/financial_review_pipeline.py` | Copied into Airflow's DAG folder, so a DAG and the scripts it calls always come from one image |
 | Writable folders | `/opt/reai-data/logs`, `/opt/reai-data/data` | Owned by `airflow`, group 0, group-writable. Tasks `cd $PROJECT_ROOT`; the logger writes `logs/crawler/info.log` and `logs/error/error.log` there (`config/logging_config.yml`), and the crawler creates its output folders under `data/` (`output.base_directory` in `config/crawler_config.yml`) |
 
-uv is bind-mounted only into the step that builds the venv, so no layer of this image adds it
-(the base image ships its own uv for Airflow). The build context is an allowlist
-(`.dockerignore`): only the files above reach the builder, so `.env`, `.git`, `.venv`, `tests/`,
-`docs/`, `data/` and `logs/` never do, and nothing reads `.env` at build time.
+The pinned uv is bind-mounted at `/opt/uv/uv` only into the step that builds the venv, so no
+layer of this image adds it, and that step calls it by this path. The base image ships its own uv
+for Airflow in `/home/airflow/.local/bin`, which comes first on `PATH`, so a bare `uv` would run
+that one and the `UV_IMAGE` pin would have no effect; `.venv/pyvenv.cfg` records the uv that
+built the venv (see Checking an image).
+
+The build context is an allowlist (`.dockerignore`): only the paths above are re-included, so
+`.env`, `.git`, `.venv`, `tests/`, `docs/`, `data/` and `logs/` never reach the builder, and
+nothing reads `.env` at build time. A re-included folder still brings any untracked file inside
+it, except `.env`, `.env.*`, `*.pem`, `*.key` and `*credential*`, which are excluded everywhere.
+Build from a clean checkout, as Building shows.
 
 ### Environment the image sets
 
@@ -61,13 +68,22 @@ ships the file.
 
 ## Building
 
-Every version pin is an ARG of the Dockerfile: `AIRFLOW_IMAGE`, `UV_IMAGE` and
+The images are pinned through ARGs of the Dockerfile: `AIRFLOW_IMAGE`, `UV_IMAGE` and
 `PROJECT_PYTHON` (the base image's interpreter). The `pythonX.Y` suffix of `AIRFLOW_IMAGE` must
-match `.python-version`. From the repository root, on the arm64 VM:
+match `.python-version`. The JRE is the exception: `apt-get` installs the current
+`default-jre-headless` of the base image's Debian release, so two builds of the same commit can
+differ in the JRE's patch version.
+
+Build from the repository root, on the arm64 VM. Sending a commit as the context keeps untracked
+and uncommitted files out of the image:
 
 ```bash
-docker build -t reai-data:<tag> .
+git archive HEAD | docker build -t reai-data:<tag> -
 ```
+
+`docker build -t reai-data:<tag> .` also works, but sends the working tree: an untracked file in
+`src/`, `scripts/`, `config/`, `alembic/` or `dags/` reaches the image unless `.dockerignore`
+excludes it.
 
 To move a pin, pass it once with `--build-arg` to try it, then change the ARG default in the same
 change as any fix it needs. The base image is a multi-architecture image, so the same command
@@ -79,6 +95,9 @@ Run every check with `--network none`, and never give these containers a databas
 settings, an OpenAI key or a mounted `.env`: nothing here may reach a service.
 
 ```bash
+# the venv was built by the pinned uv: prints `uv = ` and the UV_IMAGE version
+docker run --rm --network none reai-data:<tag> bash -c "grep '^uv = ' \$PROJECT_ROOT/.venv/pyvenv.cfg"
+
 # konlpy Okt runs on the JVM
 docker run --rm --network none reai-data:<tag> bash -c \
   'cd $PROJECT_ROOT && PYTHONPATH=. $PYTHON_BIN -c "from konlpy.tag import Okt; print(Okt().morphs(\"앱이 자꾸 튕겨요\"))"'
@@ -107,17 +126,19 @@ argument as a limit. To check that they import, load them by path under a name o
 ## Size
 
 Measured on 2026-12-12 on the arm64 VM, `AIRFLOW_IMAGE=apache/airflow:3.4.1-python3.12`,
-`UV_IMAGE=ghcr.io/astral-sh/uv:0.13.14` (MB = 10^6 bytes, as Docker prints them):
+`UV_IMAGE=ghcr.io/astral-sh/uv:0.13.14` (`.venv/pyvenv.cfg`: `uv = 0.13.14`), with
+`openjdk-21-jre-headless 21.0.13.1+2-1~deb13u1` and `default-jre-headless 2:1.21-76+deb13u0+dhi0`
+installed by that build (MB = 10^6 bytes, as Docker prints them):
 
 | Image | Disk usage (`docker image ls`) | Content size (compressed) | Unpacked layers |
 |-------|-------------------------------|---------------------------|-----------------|
 | `apache/airflow:3.4.1-python3.12`, linux/arm64 | 3.41 GB | 679 MB | 2,732.7 MB |
-| this image | 4.87 GB | 944 MB | 3,921.5 MB |
+| this image | 4.87 GB | 944 MB | 3,922.3 MB |
 
-The project adds 1,188.8 MB unpacked (`docker history`): the JRE layer 211.0 MB, the venv layer
-976.5 MB, the code and the lock 1.3 MB. Of the venv, the `oci` SDK is 441 MB and compiled
-bytecode 290 MB (apparent sizes). Bytecode is kept: the venv is root-owned, so without it every
-task would compile the imported modules again.
+The project adds 1,189.6 MB unpacked (`docker history`): the JRE layer 211.0 MB, the venv layer
+976.5 MB, the code and the lock 1.3 MB, the code's bytecode 0.8 MB. Of the venv, the `oci` SDK is
+441 MB and compiled bytecode 290 MB (apparent sizes). Bytecode is kept: the venv is root-owned,
+so without it every task would compile the imported modules again.
 
 The ML dependencies that made the old development venv about 5 GB were removed in #145
 (PR #158). Measured from the wheel sizes in `uv.lock` for linux/aarch64 and CPython 3.12, the
