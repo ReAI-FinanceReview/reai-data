@@ -25,7 +25,8 @@ class ProcessingStatusType(enum.Enum):
     """Processing status for reviews in the pipeline.
 
     SKIPPED is terminal: rule-based ABSA cannot analyze the review (empty text, no Hangul,
-    no aspect). It is not retried and, like FAILED, never reaches the marts (issue #94).
+    no aspect), or the cleanse found its text empty or whitespace only (``skip:empty``,
+    Silver redesign S1). It is not retried and, like FAILED, never reaches the marts (issue #94).
     """
     RAW = "RAW"
     CLEANED = "CLEANED"
