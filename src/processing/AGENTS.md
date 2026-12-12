@@ -95,7 +95,8 @@ OCI dev bucket (`oci_dev_storage`) and commits `review_master_index` rows;
 same path end to end, cleansing the Bronze partition a retried crawl wrote. The Silver cases of the
 integration half (both texts in the DB and in Parquet, empty reviews `SKIPPED` and left out of the
 v1 Gold selection, an app group holding an orphan row skipped and named while the others are
-written, `require_schema` and `run_cleanse` on an unmigrated database) also use the test MinIO. `tests/unit/test_morph.py` runs kiwipiepy for real.
+written, `require_schema`, `run_cleanse` and `scripts/cleanse_reviews.py` on an unmigrated database)
+also use the test MinIO. `tests/unit/test_morph.py` runs kiwipiepy for real.
 `tests/unit/test_backfill_silver_text_cli.py` and
 `tests/integration/test_backfill_silver_text_cli_integration.py` cover `silver_backfill.py` through
 its script.

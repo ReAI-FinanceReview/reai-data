@@ -639,6 +639,53 @@ def test_cleanse_step_refuses_an_unmigrated_database_before_writing(
 
 
 @pytest.mark.requires_db
+def test_cleanse_script_exits_1_on_an_unmigrated_database_before_writing(
+    oci_dev_storage, test_db_engine, test_db_schema, test_db_url, monkeypatch, caplog
+):
+    """scripts/cleanse_reviews.py main(), the DAG's cleanse task, checks the revision before run().
+
+    It logs the error and exits 1. The database is a probe schema at 0003 on search_path, as in
+    the run_cleanse test above; ``scripts`` is not a package, so the script is loaded by file path.
+    """
+    import importlib.util
+    from pathlib import Path
+    import sys
+
+    from sqlalchemy import make_url, text
+
+    from src.utils.schema_guard import SchemaRevisionError
+
+    spec = importlib.util.spec_from_file_location(
+        '_cleanse_reviews_cli', Path(__file__).resolve().parents[2] / 'scripts' / 'cleanse_reviews.py'
+    )
+    assert spec is not None and spec.loader is not None
+    cli = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cli)
+    probe_schema = f'cleanse_cli_guard_{uuid7().hex}'
+    with test_db_engine.begin() as conn:
+        conn.execute(text(f'CREATE SCHEMA {probe_schema}'))
+        conn.execute(text(f'CREATE TABLE {probe_schema}.alembic_version (version_num VARCHAR(32) PRIMARY KEY)'))
+        conn.execute(text(f"INSERT INTO {probe_schema}.alembic_version VALUES ('20261125_0003')"))
+    url = make_url(test_db_url).update_query_dict({'options': f'-c search_path={probe_schema}'})
+    monkeypatch.setenv('DATABASE_URL', url.render_as_string(hide_password=False))
+    monkeypatch.setattr(sys, 'argv', ['cleanse_reviews.py', '--date', '2026-03-11'])
+    try:
+        with pytest.raises(SystemExit) as exit_info:
+            cli.main()
+
+        assert exit_info.value.code == 1
+        [failure] = [record for record in caplog.records if record.getMessage() == 'Cleanse pipeline failed']
+        error = failure.exc_info[1]
+        assert isinstance(error, SchemaRevisionError)
+        assert 'alembic upgrade head' in str(error)
+        assert 'database is at revision 20261125_0003' in str(error)
+        assert oci_dev_storage.keys() == []
+    finally:
+        with test_db_engine.begin() as conn:
+            conn.execute(text(f'DROP SCHEMA {probe_schema} CASCADE'))
+
+
+@pytest.mark.requires_db
 def test_pipeline_fails_an_app_group_holding_a_bronze_row_missing_from_the_master_index(
     tmp_synonyms, tmp_profanity, oci_dev_storage, test_db_engine, test_db_schema, test_db_url, monkeypatch
 ):

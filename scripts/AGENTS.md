@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-11T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-12T00:00:00Z -->
 
 # scripts
 
@@ -60,9 +60,10 @@ long-running service yet, so `command=` is empty and `./scripts/start.sh` exits 
 ### Testing Requirements
 Most scripts have no dedicated tests; their coverage comes from the step layer
 (`tests/unit/test_pipeline_steps.py`, `tests/unit/test_cli_parsing.py`, `tests/unit/test_cleanse.py`,
-`tests/integration/test_cleanse_integration.py`) and from `tests/unit/test_bootstrap_db.py`,
-`tests/integration/test_bootstrap_db_integration.py` and `tests/unit/test_local_dev_setup.py` for
-the bootstrap path. Scripts that decide something themselves have a `test_<script>_cli.py` under
+`tests/integration/test_cleanse_integration.py`, which also runs `cleanse_reviews.py`'s `main()` on a
+database below revision `20261215_0004`: exit 1, an `alembic upgrade head` error, nothing written)
+and from `tests/unit/test_bootstrap_db.py`, `tests/integration/test_bootstrap_db_integration.py` and
+`tests/unit/test_local_dev_setup.py` for the bootstrap path. Scripts that decide something themselves have a `test_<script>_cli.py` under
 `tests/unit/` (plus a `_integration` half under `tests/integration/` when `main()` needs the test
 database) that loads the file by path: `tests/unit/test_assign_dept_cli.py`,
 `tests/unit/test_eval_assignment_cli.py`, `tests/unit/test_backfill_app_version_cli.py` with
