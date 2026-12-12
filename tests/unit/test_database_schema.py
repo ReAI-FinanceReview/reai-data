@@ -1,7 +1,7 @@
 """Test SQL Schema Validation (sql/schema_v4.sql)
 
 This module checks that sql/schema_v4.sql is there, and without a database that Alembic revision
-20261215_0004 is the head after 20261125_0003, that its offline SQL changes no existing row, and
+20261215_0004 is the head after the base revision 20261212_0000, that its offline SQL changes no existing row, and
 that the ORM model and the Parquet schema of ``reviews_preprocessed`` carry the columns and the
 constraint names the revision adds. The tests that validate the schema it creates (extensions,
 ENUM types, tables, constraints, indexes, revision 0004 up and down) use a real PostgreSQL database
@@ -49,13 +49,13 @@ def test_schema_file_exists():
 # B. REVISION 20261215_0004 (Silver dual text)
 # ========================================
 
-def test_revision_0004_sits_on_0003_in_a_single_head_chain():
+def test_revision_0004_sits_on_the_base_revision_in_a_single_head_chain():
     from alembic.script import ScriptDirectory
 
     script = ScriptDirectory(str(ROOT / "alembic"))
     revision = _load_revision_0004()
 
-    assert (revision.revision, revision.down_revision) == ("20261215_0004", "20261125_0003")
+    assert (revision.revision, revision.down_revision) == ("20261215_0004", "20261212_0000")
     [head] = script.get_heads()
     assert "20261215_0004" in {r.revision for r in script.walk_revisions(base="base", head=head)}
 
@@ -70,7 +70,7 @@ def test_revision_0004_offline_sql_adds_and_never_deletes_or_updates_rows():
     config.set_main_option("script_location", str(ROOT / "alembic"))
     # Offline mode renders SQL from the URL's dialect and never connects.
     config.attributes["database_url"] = "postgresql+psycopg2://offline@127.0.0.1:1/offline"
-    command.upgrade(config, "20261125_0003:20261215_0004", sql=True)
+    command.upgrade(config, "20261212_0000:20261215_0004", sql=True)
     statements = [
         statement.strip() for statement in buffer.getvalue().split(";") if statement.strip()
     ]
@@ -84,7 +84,7 @@ def test_revision_0004_offline_sql_adds_and_never_deletes_or_updates_rows():
     # Alembic's own bookkeeping is the only data statement.
     assert data_changes == [
         "UPDATE alembic_version SET version_num='20261215_0004' "
-        "WHERE alembic_version.version_num = '20261125_0003'"
+        "WHERE alembic_version.version_num = '20261212_0000'"
     ]
     ddl = [s for s in statements if s.startswith("ALTER TABLE reviews_preprocessed")]
     for column in SILVER_COLUMNS:

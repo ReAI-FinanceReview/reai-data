@@ -10,7 +10,7 @@ from sqlalchemy import text
 
 from src.utils.schema_guard import SchemaRevisionError, require_revision
 
-REVISION_0003 = "20261125_0003"
+REVISION_BASE = "20261212_0000"
 REVISION_0004 = "20261215_0004"
 
 
@@ -21,21 +21,21 @@ def _set_revision(session, *revisions):
 
 
 @pytest.mark.requires_db
-@pytest.mark.parametrize("required", [REVISION_0004, REVISION_0003, "20260430_0001"])
+@pytest.mark.parametrize("required", [REVISION_0004, REVISION_BASE])
 def test_passes_at_head_for_the_revision_and_its_ancestors(test_db_session, required):
     require_revision(test_db_session, required)
 
 
 @pytest.mark.requires_db
 def test_raises_naming_the_upgrade_command_when_the_database_is_below_the_revision(test_db_session):
-    _set_revision(test_db_session, REVISION_0003)
+    _set_revision(test_db_session, REVISION_BASE)
 
     with pytest.raises(SchemaRevisionError) as exc_info:
         require_revision(test_db_session, REVISION_0004, runbook="docs/silver-dual-text-runbook.md")
 
     message = str(exc_info.value)
     assert "alembic upgrade head" in message
-    assert REVISION_0003 in message and REVISION_0004 in message
+    assert REVISION_BASE in message and REVISION_0004 in message
     assert "docs/silver-dual-text-runbook.md" in message
 
 

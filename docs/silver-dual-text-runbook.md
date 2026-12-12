@@ -129,7 +129,7 @@ version, because those rows are targets again.
 
 ## Rolling back
 
-`PYTHONPATH=. uv run alembic downgrade 20261125_0003` removes exactly what the revision added: the
+`PYTHONPATH=. uv run alembic downgrade 20261212_0000` removes exactly what the revision added: the
 four columns (their values are lost but can be rebuilt with W2), the two CHECKs, the primary key
 and the foreign key. Deploy code from before the change first: the new cleanse step refuses to
 run below `20261215_0004`. Run the downgrade itself from a checkout that still has

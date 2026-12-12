@@ -383,7 +383,7 @@ def test_not_null_constraints(test_db_session):
 # H. REVISION 20261215_0004 (Silver dual text, S1)
 # ========================================
 
-REVISION_0003 = '20261125_0003'
+REVISION_BASE = '20261212_0000'
 REVISION_0004 = '20261215_0004'
 SILVER_COLUMNS = {'model_input_text', 'display_text', 'silver_version', 'source_type'}
 REVISION_0004_CONSTRAINTS = {
@@ -592,17 +592,17 @@ def test_revision_0004_down_and_up_again_touch_only_what_it_adds(test_db_engine,
     review_id = uuid7()
     try:
         at_head = _table_shape(test_db_engine)
-        command.downgrade(alembic_config, REVISION_0003)
-        at_0003 = _table_shape(test_db_engine)
+        command.downgrade(alembic_config, REVISION_BASE)
+        at_base = _table_shape(test_db_engine)
 
-        assert _alembic_version(test_db_engine) == REVISION_0003
-        assert set(at_head['columns']) - set(at_0003['columns']) == SILVER_COLUMNS
-        assert set(at_head['constraints']) - set(at_0003['constraints']) == REVISION_0004_CONSTRAINTS
-        assert set(at_head['indexes']) - set(at_0003['indexes']) == {'reviews_preprocessed_pkey'}
+        assert _alembic_version(test_db_engine) == REVISION_BASE
+        assert set(at_head['columns']) - set(at_base['columns']) == SILVER_COLUMNS
+        assert set(at_head['constraints']) - set(at_base['constraints']) == REVISION_0004_CONSTRAINTS
+        assert set(at_head['indexes']) - set(at_base['indexes']) == {'reviews_preprocessed_pkey'}
         # nothing the upgrade did not add is changed by the downgrade
-        assert {name: at_head['columns'][name] for name in at_0003['columns']} == at_0003['columns']
-        assert {name: at_head['constraints'][name] for name in at_0003['constraints']} == at_0003['constraints']
-        assert {name: at_head['indexes'][name] for name in at_0003['indexes']} == at_0003['indexes']
+        assert {name: at_head['columns'][name] for name in at_base['columns']} == at_base['columns']
+        assert {name: at_head['constraints'][name] for name in at_base['constraints']} == at_base['constraints']
+        assert {name: at_head['indexes'][name] for name in at_base['indexes']} == at_base['indexes']
 
         with test_db_engine.begin() as conn:
             _insert_master_index_row(conn, review_id, 'rp-0004-roundtrip')
@@ -625,8 +625,8 @@ def test_revision_0004_down_and_up_again_touch_only_what_it_adds(test_db_engine,
             ).one()
         assert tuple(after) == (*before, None, None, None, 'APP_REVIEW')
 
-        command.downgrade(alembic_config, REVISION_0003)
-        assert _table_shape(test_db_engine) == at_0003
+        command.downgrade(alembic_config, REVISION_BASE)
+        assert _table_shape(test_db_engine) == at_base
         command.upgrade(alembic_config, REVISION_0004)
         assert _table_shape(test_db_engine) == at_head
     finally:
@@ -642,7 +642,7 @@ def test_revision_0004_down_and_up_again_touch_only_what_it_adds(test_db_engine,
 def test_revision_0004_upgrade_fails_on_violating_rows_and_leaves_them(
     test_db_engine, alembic_config, violation
 ):
-    """Like 0002, the revision deletes nothing: the constraint fails and the transaction rolls back."""
+    """Like the old 0002 (now in the base revision), the revision deletes nothing: the constraint fails and the transaction rolls back."""
     review_id = uuid7()
     rows = {
         'duplicate_review_id': [(review_id, 'rp-0004-dup-a'), (review_id, 'rp-0004-dup-b')],
@@ -650,8 +650,8 @@ def test_revision_0004_upgrade_fails_on_violating_rows_and_leaves_them(
     }[violation]
     platform_review_ids = [platform_review_id for _, platform_review_id in rows]
     try:
-        command.downgrade(alembic_config, REVISION_0003)
-        at_0003 = _table_shape(test_db_engine)
+        command.downgrade(alembic_config, REVISION_BASE)
+        at_base = _table_shape(test_db_engine)
         with test_db_engine.begin() as conn:
             _insert_master_index_row(conn, review_id, f'rp-0004-{violation}')
             for row_review_id, platform_review_id in rows:
@@ -660,8 +660,8 @@ def test_revision_0004_upgrade_fails_on_violating_rows_and_leaves_them(
         with pytest.raises(IntegrityError):
             command.upgrade(alembic_config, REVISION_0004)
 
-        assert _alembic_version(test_db_engine) == REVISION_0003
-        assert _table_shape(test_db_engine) == at_0003
+        assert _alembic_version(test_db_engine) == REVISION_BASE
+        assert _table_shape(test_db_engine) == at_base
         with test_db_engine.connect() as conn:
             kept = conn.execute(
                 text(

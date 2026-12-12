@@ -589,7 +589,7 @@ def test_pipeline_writes_refined_and_silver_texts_and_skips_empty_reviews(
 
 @pytest.mark.requires_db
 def test_require_schema_stops_a_database_below_revision_0004(tmp_path, test_db_session):
-    """Simulated inside the test's rolled-back transaction: alembic_version says 0003."""
+    """Simulated inside the test's rolled-back transaction: alembic_version says the base revision 20261212_0000, below 0004."""
     from sqlalchemy import text
 
     from src.utils.schema_guard import SchemaRevisionError
@@ -597,7 +597,7 @@ def test_require_schema_stops_a_database_below_revision_0004(tmp_path, test_db_s
     pipeline = _make_pipeline_for_update_db_status(tmp_path, test_db_session)
     pipeline.require_schema()  # at head
 
-    test_db_session.execute(text("UPDATE alembic_version SET version_num = '20261125_0003'"))
+    test_db_session.execute(text("UPDATE alembic_version SET version_num = '20261212_0000'"))
     with pytest.raises(SchemaRevisionError) as exc_info:
         pipeline.require_schema()
 
@@ -615,7 +615,7 @@ def test_cleanse_step_refuses_an_unmigrated_database_before_writing(
 
     It builds ``OCIStorageClient`` first, which authenticates and reads the namespace, so the test
     needs the dev bucket. The step's own connection reads a separate schema whose alembic_version
-    says 0003 (search_path), so the shared test schema is never changed.
+    says 20261212_0000 (search_path), so the shared test schema is never changed.
     """
     from sqlalchemy import make_url, text
 
@@ -625,7 +625,7 @@ def test_cleanse_step_refuses_an_unmigrated_database_before_writing(
     with test_db_engine.begin() as conn:
         conn.execute(text(f'CREATE SCHEMA {probe_schema}'))
         conn.execute(text(f'CREATE TABLE {probe_schema}.alembic_version (version_num VARCHAR(32) PRIMARY KEY)'))
-        conn.execute(text(f"INSERT INTO {probe_schema}.alembic_version VALUES ('20261125_0003')"))
+        conn.execute(text(f"INSERT INTO {probe_schema}.alembic_version VALUES ('20261212_0000')"))
     url = make_url(test_db_url).update_query_dict({'options': f'-c search_path={probe_schema}'})
     monkeypatch.setenv('DATABASE_URL', url.render_as_string(hide_password=False))
     try:
@@ -633,7 +633,7 @@ def test_cleanse_step_refuses_an_unmigrated_database_before_writing(
 
         assert result.status == 'failed'
         assert 'alembic upgrade head' in result.message
-        assert 'database is at revision 20261125_0003' in result.message
+        assert 'database is at revision 20261212_0000' in result.message
         assert oci_dev_storage.keys() == []
     finally:
         with test_db_engine.begin() as conn:
@@ -646,7 +646,7 @@ def test_cleanse_script_exits_1_on_an_unmigrated_database_before_writing(
 ):
     """scripts/cleanse_reviews.py main(), the DAG's cleanse task, checks the revision before run().
 
-    It logs the error and exits 1. The database is a probe schema at 0003 on search_path, as in
+    It logs the error and exits 1. The database is a probe schema at 20261212_0000 on search_path, as in
     the run_cleanse test above; ``scripts`` is not a package, so the script is loaded by file path.
     """
     import importlib.util
@@ -667,7 +667,7 @@ def test_cleanse_script_exits_1_on_an_unmigrated_database_before_writing(
     with test_db_engine.begin() as conn:
         conn.execute(text(f'CREATE SCHEMA {probe_schema}'))
         conn.execute(text(f'CREATE TABLE {probe_schema}.alembic_version (version_num VARCHAR(32) PRIMARY KEY)'))
-        conn.execute(text(f"INSERT INTO {probe_schema}.alembic_version VALUES ('20261125_0003')"))
+        conn.execute(text(f"INSERT INTO {probe_schema}.alembic_version VALUES ('20261212_0000')"))
     url = make_url(test_db_url).update_query_dict({'options': f'-c search_path={probe_schema}'})
     monkeypatch.setenv('DATABASE_URL', url.render_as_string(hide_password=False))
     monkeypatch.setattr(sys, 'argv', ['cleanse_reviews.py', '--date', '2026-03-11'])
@@ -680,7 +680,7 @@ def test_cleanse_script_exits_1_on_an_unmigrated_database_before_writing(
         error = failure.exc_info[1]
         assert isinstance(error, SchemaRevisionError)
         assert 'alembic upgrade head' in str(error)
-        assert 'database is at revision 20261125_0003' in str(error)
+        assert 'database is at revision 20261212_0000' in str(error)
         assert oci_dev_storage.keys() == []
     finally:
         with test_db_engine.begin() as conn:

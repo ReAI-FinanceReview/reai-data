@@ -1,7 +1,7 @@
 """reviews_preprocessed Silver dual text, source_type, keys
 
 Revision ID: 20261215_0004
-Revises: 20261125_0003
+Revises: 20261212_0000
 Create Date: 2026-12-15 00:00:00.000000
 
 Silver 를 두 갈래 텍스트로 나눈다 (재설계 S1). ``model_input_text`` 는 외부 LLM 에 보내는
@@ -20,7 +20,7 @@ UNIQUE 는 cleanse UPSERT 의 충돌 대상이라 그대로 둔다. ``app_review
 기존 행은 고치지 않는다. 새 텍스트 열은 NULL 로 시작해 백필
 (``scripts/backfill_silver_text.py``)이 채운다. 중복 ``review_id`` 나
 ``review_master_index`` 에 없는 ``review_id`` 가 있으면 제약 생성이 실패하고 트랜잭션째
-되돌아간다. 0002 처럼 어느 행을 지울지는 데이터 소유자가 정한 뒤 다시 실행한다
+되돌아간다. 옛 0002(지금은 기준 리비전 20261212_0000 에 합쳐짐)처럼 어느 행을 지울지는 데이터 소유자가 정한 뒤 다시 실행한다
 (사전 점검 쿼리는 ``docs/silver-dual-text-runbook.md``).
 
 downgrade 는 upgrade 가 더한 것만 뺀다. 새 열의 값은 사라지지만 백필로 다시 만들 수 있다.
@@ -32,7 +32,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "20261215_0004"
-down_revision = "20261125_0003"
+down_revision = "20261212_0000"
 branch_labels = None
 depends_on = None
 
