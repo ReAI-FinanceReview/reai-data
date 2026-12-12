@@ -122,11 +122,15 @@ rather than `-m "not requires_db"` for a database-free run. Two tests in
 
 ### Test environment variables
 Only tests and `docker-compose.test.yml` read these, so they are not in `.env.example`. Export them
-in the shell rather than writing them into `.env`: Compose always loads `.env`, but pytest loads it
-only when a collected module imports `src/gold/action_analyzer.py` (it calls `load_dotenv` on
-import), so a value in `.env` moves the test stack in every run and the tests in only some. Leave a
-variable unset for its default; an empty value is not the default. `tests/unit/test_env_templates.py`
-fails when a test reads a variable this table lacks, or when a row here is read by no test.
+in the shell rather than writing them into `.env`: Compose always loads `.env`, but a pytest run
+sees it only once some code calls `load_dotenv`. `src/gold/action_analyzer.py` does so on import;
+`src/gold/aggregator.py`, `src/gold/dept_assigner.py`, `src/gold/embedding_generator.py` and
+`src/bootstrap_db.py` do so when their code runs. So a value in `.env` moves the test stack in every
+run and reaches the tests only in some. Leave a variable unset for its default. An empty value is
+not the default for the fixtures, although Compose's `${VAR:-default}` treats it as unset: an empty
+`TEST_POSTGRES_PORT` gives the stack port 5433 and `test_db_url` an empty port, and
+`TEST_MINIO_API_PORT` splits the same way. `tests/unit/test_env_templates.py` fails when a test reads
+a variable this table lacks, or when a row here is read by no test.
 
 | Variable | Default | Read by |
 |----------|---------|---------|
