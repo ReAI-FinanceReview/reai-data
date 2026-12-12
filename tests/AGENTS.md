@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-10T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-12T00:00:00Z -->
 
 # tests
 
@@ -119,6 +119,26 @@ rather than `-m "not requires_db"` for a database-free run. Two tests in
 `tests/integration/test_bootstrap_db_integration.py` (`test_required_seed_files_are_reexecution_safe` and
 `test_bootstrap_explicit_database_url_controls_alembic_when_env_differs`) run `DROP SCHEMA public CASCADE` on whatever database
 `test_db_url` reaches; pointed at an unreachable address they skip.
+
+### Test environment variables
+Only tests and `docker-compose.test.yml` read these, so they are not in `.env.example`. Export them
+in the shell rather than writing them into `.env`: Compose always loads `.env`, but pytest loads it
+only when a collected module imports `src/gold/action_analyzer.py` (it calls `load_dotenv` on
+import), so a value in `.env` moves the test stack in every run and the tests in only some. Leave a
+variable unset for its default; an empty value is not the default. `tests/unit/test_env_templates.py`
+fails when a test reads a variable this table lacks, or when a row here is read by no test.
+
+| Variable | Default | Read by |
+|----------|---------|---------|
+| TEST_DATABASE_URL | built from `TEST_POSTGRES_PORT`: `postgresql://testuser:testpass@localhost:5433/testdb` | `test_db_url` in `conftest.py`. It must name a database used only for tests: the session drops its `public` schema |
+| TEST_POSTGRES_PORT | 5433 | `docker-compose.test.yml` (host port of `test-postgres`) and the fallback URL in `test_db_url` |
+| TEST_MINIO_API_PORT | 9002 | `docker-compose.test.yml` (host API port of `test-minio`) and the fallback endpoint in `minio_bucket` |
+| TEST_MINIO_CONSOLE_PORT | 9003 | `docker-compose.test.yml` (host console port of `test-minio`) |
+| TEST_MINIO_ENDPOINT | `http://127.0.0.1:` and `TEST_MINIO_API_PORT` | `minio_bucket` |
+| TEST_MINIO_ACCESS_KEY | `minio` | `minio_bucket`. `test-minio` itself takes its account from `MINIO_ACCESS_KEY` (default `minio`), so a `.env` holding other MinIO keys breaks the pair |
+| TEST_MINIO_SECRET_KEY | `minio123` | `minio_bucket`, paired with `MINIO_SECRET_KEY` the same way |
+| NO_PROXY | the process value | the local-server fixtures in `conftest.py` and `minio_bucket` add `127.0.0.1` and `localhost` so their requests skip a proxy |
+| TZ | the process value | `new_york_time` in `unit/test_play_contract_check.py` switches it and restores it |
 
 ### Common Patterns
 - `@pytest.mark.requires_db` on anything touching PostgreSQL (not yet applied consistently; see
