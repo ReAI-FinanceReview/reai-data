@@ -20,8 +20,8 @@ import os
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from airflow import DAG
-from airflow.operators.bash import BashOperator
+from airflow.providers.standard.operators.bash import BashOperator
+from airflow.sdk import DAG, CronDataIntervalTimetable
 
 PROJECT_ROOT = Path(os.environ.get("PROJECT_ROOT", Path(__file__).resolve().parents[1]))
 PYTHON_BIN = os.environ.get("PYTHON_BIN", f"{PROJECT_ROOT}/.venv/bin/python")
@@ -37,7 +37,10 @@ dag = DAG(
     "financial_review_etl_pipeline",
     default_args=default_args,
     description="금융 앱 리뷰 크롤링 및 분석 파이프라인",
-    schedule_interval="@daily",
+    # Airflow 3 는 "@daily" 문자열을 CronTriggerTimetable 로 읽어 {{ ds }} 가 실행한 날이 된다. 아래
+    # 날짜 단계는 ds 를 지난 하루(UTC 자정~자정) 구간의 시작, 곧 전날로 가정하므로 구간 시간표를 명시한다.
+    # 설정 create_cron_data_intervals 에 기대지 않으려고 문자열 대신 인스턴스를 준다.
+    schedule=CronDataIntervalTimetable("@daily", timezone="UTC"),
     start_date=datetime(2025, 11, 19),
     catchup=False,
     tags=["finance", "etl", "reviews", "nlp"],

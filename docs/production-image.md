@@ -62,12 +62,12 @@ If the stack mounts volumes on `logs/` or `data/`, they must stay writable by UI
 group 0. It should not mount a folder over `${AIRFLOW_HOME}/dags`, which would hide the DAG the
 image ships.
 
-### The DAG still needs the Airflow 3 migration
+### The DAG
 
-The DAG is written for Airflow 2. On the image's Airflow 3 it does not parse: `DAG()` rejects
-`schedule_interval` (`TypeError: DAG.__init__() got an unexpected keyword argument
-'schedule_interval'`, checked on Airflow 3.4.1). The migration is issue #147; the image only
-ships the file.
+The DAG uses the Airflow 3 API (#147) and parses on the image's Airflow 3.4.1 with no import error
+and no warning. Its schedule is an explicit `CronDataIntervalTimetable`, so the stack does not
+need `AIRFLOW__SCHEDULER__CREATE_CRON_DATA_INTERVALS`. A manual run must pass a logical date
+(`-l`), or its date-scoped tasks fail to render (`dags/AGENTS.md`).
 
 ## Building
 

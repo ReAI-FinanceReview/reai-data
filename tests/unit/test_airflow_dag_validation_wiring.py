@@ -107,3 +107,25 @@ def test_crawl_watcher_keeps_a_failed_crawl_in_the_dag_run_state():
     assert "retries=0" in block
     assert "exit 1" in block
     assert not re.search(r"crawl_watcher\s*>>", dag_source), "crawl_watcher must stay a leaf"
+
+
+def test_dag_uses_the_airflow_3_api():
+    """Airflow 3 는 schedule_interval 을 지웠고 BashOperator 를 standard provider 로 옮겼다 (#147)."""
+    dag_source = DAG_PATH.read_text(encoding="utf-8")
+
+    assert "from airflow.sdk import DAG" in dag_source
+    assert "from airflow.providers.standard.operators.bash import BashOperator" in dag_source
+    assert "schedule_interval" not in dag_source
+    assert not re.search(r"^from airflow import |^from airflow\.operators\.", dag_source, re.MULTILINE)
+
+
+def test_dag_pins_the_data_interval_timetable():
+    """날짜 단계는 {{ ds }} 를 지난 하루(UTC)로 받는다.
+
+    Airflow 3 는 "@daily" 문자열을 CronTriggerTimetable 로 읽어 ds 가 실행한 날이 된다. 구간
+    시간표를 인스턴스로 주면 설정 create_cron_data_intervals 와 상관없이 ds 가 전날로 남는다.
+    """
+    dag_source = DAG_PATH.read_text(encoding="utf-8")
+
+    assert 'schedule=CronDataIntervalTimetable("@daily", timezone="UTC")' in dag_source
+    assert not re.search(r"schedule\s*=\s*[\"']", dag_source), "a bare cron string means CronTriggerTimetable"

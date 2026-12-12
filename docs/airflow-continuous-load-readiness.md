@@ -15,6 +15,9 @@ App Store 크롤은 cutoff로 실패해도 읽은 리뷰를 올리고, 재시도
 `platform_review_id`마다 한 번만 적재하고, cleanse(`ReviewCleaningPipeline.run`)는 `review_master_index`에
 있는 `review_id`의 행만 남기고 나머지 사본은 버린다(WARNING 로그, 결과의 `duplicates_dropped`).
 
+`{{ ds }}`는 정기 실행이 다루는 지난 하루(UTC 자정부터 자정까지)의 날짜다. 2026-12-13 00:00 UTC에 도는
+실행의 `ds`는 2026-12-12다(`dags/AGENTS.md`).
+
 검증 task는 target date(`{{ ds }}`) 기준으로 기존 DB 테이블을 조회한다. 1차 범위에서는
 신규 모니터링 테이블, Slack/Email/PagerDuty, live App Store/Play Store API gate,
 Metabase/Grafana dashboard 구현을 추가하지 않는다.
@@ -51,6 +54,16 @@ exit 1이다.
 ```bash
 PYTHONPATH=. uv run python scripts/crawl_reviews.py --store appstore
 ```
+
+Airflow 3에서 수동 실행은 logical date를 줘야 한다. 주지 않으면 `logical_date`가 없어 `{{ ds }}`를 쓰는
+task가 렌더 단계에서 실패한다(`'ds' is undefined`). 아래 명령의 `ds`는 2026-12-12다.
+
+```bash
+airflow dags trigger financial_review_etl_pipeline -l 2026-12-12T00:00:00+00:00
+```
+
+이미 실행이 있는 날은 같은 logical date로 새 실행을 만들 수 없다. 그 실행에서 실패한 task를 clear해 다시
+돌린다.
 
 집계까지 포함한 로컬 검증은 아래 순서로 실행한다.
 
