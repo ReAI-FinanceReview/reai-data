@@ -1,0 +1,28 @@
+# Build context of the production image (Dockerfile, issue #148), as an allowlist: everything is
+# left out, then only what the Dockerfile copies comes back. .env, .git, .venv, tests/, docs/,
+# data/ and logs/ therefore never reach the builder. The last matching line wins, so the
+# exclusions after the re-includes apply inside them too. A re-included folder still brings any
+# untracked file in it; build from a clean export of the commit (docs/production-image.md).
+*
+!pyproject.toml
+!uv.lock
+!alembic.ini
+!alembic/
+!config/
+!dags/
+!scripts/
+!src/
+
+**/.env*
+**/*.pem
+**/*.key
+**/*credential*
+**/.venv
+**/__pycache__
+**/*.py[cod]
+**/*.md
+# The banker init-dir service scripts run on a host, not in the image.
+scripts/*.sh
+scripts/*.cmd
+scripts/service.conf
+scripts/lib
