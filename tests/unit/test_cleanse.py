@@ -874,3 +874,142 @@ def test_update_db_status_recovers_prior_cleanse_failures(tmp_path):
     assert update_values["processing_status"] == ProcessingStatusType.CLEANED
     assert update_values["error_message"] is None
     mock_session.commit.assert_called_once()
+
+
+def test_orphan_rows_error_names_rows_of_every_app_up_to_the_cap():
+    """The rows are named across app groups in order, at most _ORPHANS_NAMED of them."""
+    from src.processing.cleanse import _ORPHANS_NAMED, _orphan_rows_error
+
+    orphans_by_app = {
+        'app_a': [{'platform_review_id': f'a{n}', 'review_id': f'ra{n}'} for n in range(_ORPHANS_NAMED - 1)],
+        'app_b': [{'platform_review_id': f'b{n}', 'review_id': f'rb{n}'} for n in range(3)],
+    }
+    message = str(_orphan_rows_error(orphans_by_app))
+
+    assert message.startswith(f'{_ORPHANS_NAMED + 2} Bronze rows in 2 app groups ')
+    assert 'app_id=app_a platform_review_id=a0 review_id=ra0' in message
+    assert 'app_id=app_b platform_review_id=b0 review_id=rb0' in message
+    assert 'review_id=rb1' not in message and 'review_id=rb2' not in message
+    assert message.endswith(' and 2 more')
+
+
+# ========================================
+# Silver 두 갈래 텍스트 빌더 (재설계 S1)
+# ========================================
+# 위 시험들은 고치지 않는다: refined_text 는 계속 ReviewCleaner.clean() 이 만든다.
+
+from src.processing.cleanse import (  # noqa: E402
+    SILVER_VERSION,
+    build_display_text,
+    build_model_input_text,
+)
+
+
+@pytest.mark.parametrize(
+    'text',
+    [
+        '1~2번 기다렸는데 안 돼요',
+        '23:55분에 이체했어요',
+        '로그인(인증)이 계속 실패',
+        '앱이 또 멈춰요 😡',
+        'ㅋㅋㅋㅋ 이게 은행 앱?',
+        '안..돼요!!',
+    ],
+)
+def test_build_model_input_text_keeps_what_clean_would_remove(text):
+    assert build_model_input_text(text) == text
+
+
+@pytest.mark.parametrize(
+    ('text', 'expected'),
+    [
+        ('연락처 010-1234-5678 로 주세요', '연락처 [TEL] 로 주세요'),
+        ('문의: user@example.com 으로', '문의: [EMAIL] 으로'),
+        ('계좌 123-456-789012 입금 안 됨', '계좌 [ACC] 입금 안 됨'),
+        ('계좌 1234567890123 확인', '계좌 [ACC] 확인'),
+    ],
+)
+def test_build_model_input_text_masks_pii(text, expected):
+    assert build_model_input_text(text) == expected
+
+
+def test_build_model_input_text_normalizes_and_strips_only():
+    # 전각->반각과 NFC(정규화), 앞뒤 공백 제거. 가운데 공백과 줄바꿈은 그대로 둔다.
+    decomposed = unicodedata.normalize('NFD', '이체')
+    assert build_model_input_text(f'  ＡＴＭ {decomposed}  안 됨\n두 줄  ') == 'ATM 이체  안 됨\n두 줄'
+    assert build_model_input_text('') == ''
+    assert build_model_input_text(' \t\n　') == ''
+
+
+def test_build_model_input_text_does_not_mask_profanity():
+    # 배포 사전의 항목이 있어도 모델 입력은 가리지 않는다. 표시용만 가린다.
+    text = '점검을 4시간이나 쳐 해 걍꺼져 ㅅㅂ'
+    assert build_model_input_text(text) == text
+    assert build_display_text(text) != text
+
+
+def test_build_model_input_text_is_not_reviewcleaner_clean():
+    # clean() 은 특수문자 제거로 '~'를 지운다. 모델 입력이 clean() 을 쓰지 않는 이유다.
+    cleaner = ReviewCleaner(synonyms_path=SYNONYMS_PATH, profanity_path=PROFANITY_PATH)
+    assert cleaner.clean('1~2번') == '12번'
+    assert build_model_input_text('1~2번') == '1~2번'
+
+
+@pytest.mark.parametrize(
+    ('text', 'expected'),
+    [
+        # word_end
+        ('걍꺼져 ㅗ', '걍[THREAT] ㅗ'),
+        ('앱이 꺼져요', '앱이 꺼져요'),
+        # word
+        ('4시간이나 쳐 해', '4시간이나 [PROFANITY] 해'),
+        ('고쳐주세요', '고쳐주세요'),
+        # substring
+        ('이런병신같은앱', '이런[PROFANITY]같은앱'),
+        ('ㅅㅂa 3G병신', 'ㅅㅂa 3G병신'),
+        ('TLQKF 앱', '[PROFANITY] 앱'),
+        # 모델 입력에서 남긴 기호·이모지·반복은 표시용에서도 남는다.
+        ('1~2번 ㅋㅋㅋㅋ 😡 ㅉㅉ', '1~2번 ㅋㅋㅋㅋ 😡 [CONTEMPT]'),
+    ],
+)
+def test_build_display_text_masks_profanity_with_the_92_modes(tmp_profanity_modes, text, expected):
+    assert build_display_text(text, tmp_profanity_modes) == expected
+
+
+def test_build_display_text_uses_the_shipped_dictionary_by_default():
+    cleaner = ReviewCleaner(synonyms_path=SYNONYMS_PATH, profanity_path=PROFANITY_PATH)
+    text = '점검을 4시간이나 쳐 해'
+    assert build_display_text(text) == build_display_text(text, PROFANITY_PATH) == '점검을 4시간이나 [PROFANITY] 해'
+    assert cleaner.clean(text) == build_display_text(text)
+
+
+SILVER_SAMPLES = [
+    '',
+    '1~2번 기다렸는데 010-1234-5678 로 연락 ㅋㅋㅋㅋ 😡',
+    '계좌 123-456-789012 / user@example.com 걍꺼져 ㅅㅂ',
+    '0101234567899999999999 길게 붙은 숫자',
+    '  ＡＴＭ 점검… 4시간이나 쳐 해  ',
+    'İstanbul 지점 앱 로그인(인증) 오류',
+]
+
+
+@pytest.mark.parametrize('text', SILVER_SAMPLES)
+def test_silver_builders_are_idempotent(tmp_profanity_modes, text):
+    model_input_text = build_model_input_text(text)
+    assert build_model_input_text(model_input_text) == model_input_text
+    for path in (PROFANITY_PATH, tmp_profanity_modes):
+        display_text = build_display_text(model_input_text, path)
+        assert build_display_text(display_text, path) == display_text
+
+
+def test_silver_builders_keep_text_around_dotted_capital_i(tmp_profanity_modes):
+    # İ(U+0130) 는 소문자로 바꾸면 두 글자가 된다. 그래도 빌더가 깨지지 않고 나머지를 그대로 둔다.
+    text = 'İ 지점 İİ 010-1234-5678 걍꺼져 İ'
+    model_input_text = build_model_input_text(text)
+    assert model_input_text == 'İ 지점 İİ [TEL] 걍꺼져 İ'
+    assert build_display_text(model_input_text, tmp_profanity_modes) == 'İ 지점 İİ [TEL] 걍[THREAT] İ'
+    assert build_display_text(model_input_text) == 'İ 지점 İİ [TEL] 걍[THREAT] İ'
+
+
+def test_silver_version_is_one_non_empty_constant():
+    assert isinstance(SILVER_VERSION, str) and SILVER_VERSION.strip() == SILVER_VERSION != ''

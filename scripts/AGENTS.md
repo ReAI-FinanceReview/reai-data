@@ -1,12 +1,12 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-11T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-12T00:00:00Z -->
 
 # scripts
 
 ## Purpose
 Thin executable entrypoints. Every script inserts the repository root into `sys.path` and then
 delegates to `src.pipeline.steps` (or `src.bootstrap_db` / `src.processing.cleanse` /
-`src.crawlers.app_version_backfill` / `src.crawlers.play_contract_check` / `src.gold.llm_roles`). They exist so Airflow `BashOperator` tasks, CI jobs, and
+`src.processing.silver_backfill` / `src.crawlers.app_version_backfill` / `src.crawlers.play_contract_check` / `src.gold.llm_roles`). They exist so Airflow `BashOperator` tasks, CI jobs, and
 humans share the same code paths as the step CLI. No business logic belongs here.
 
 Beside them sit the banker init-dir service scripts (`start`, `stop`, `status` and `restart`, each
@@ -21,7 +21,8 @@ long-running service yet, so `command=` is empty and `./scripts/start.sh` exits 
 | `run_pipeline.py` | Unified entrypoint; delegates to `src.pipeline.cli.main` (`--steps`, `--target-date`, ...) |
 | `crawl_reviews.py` | Crawl step only → Bronze Parquet in OCI Object Storage + `ingestion_batch` PENDING rows, via `run_crawl`. `--store appstore\|playstore\|all` (default `all`, the old no-argument behavior: both stores, exit 1 if either failed; choices from `CRAWL_STORE_CHOICES` in `src.crawlers.unified_crawler`), `--config`. Prints the `RunResult` as one JSON line (per-store summary and per-app warnings) and exits `0` on success, `1` on failure; `2` is argparse's usage error. The DAG runs it once per store |
 | `load_reviews.py` | Load step only → pending Parquet batches into `review_master_index` (RAW) |
-| `cleanse_reviews.py` | Bronze → Silver cleansing CLI; `--date YYYY-MM-DD`, wires `config/dictionaries/{synonyms,profanity}.json` |
+| `cleanse_reviews.py` | Bronze → Silver cleansing CLI; `--date YYYY-MM-DD`, wires `config/dictionaries/{synonyms,profanity}.json`, calls `ReviewCleaningPipeline.require_schema()` before `run()` (exit 1 with an `alembic upgrade head` error on a database below revision `20261215_0004`) |
+| `backfill_silver_text.py` | Silver backfill (S1, W2 of `docs/silver-dual-text-runbook.md`) over `backfill_silver_text` in `src.processing.silver_backfill`: rebuilds `model_input_text` / `display_text` of the `reviews_preprocessed` rows whose `model_input_text` is NULL or whose `silver_version` is not the current `SILVER_VERSION`, from `app_reviews.review_text`. `--dry-run` (counts, read-only) or `--apply` (required, mutually exclusive), `--batch-size` (default `DEFAULT_BATCH_SIZE`, 500), `--config`. Prints `mode`, `silver_version`, `targets`, `missing_raw`, `updated`. Exit codes (`EXIT_OK` / `EXIT_UNFILLED` / `EXIT_USAGE`, also in `--help`): `0` done; `1` some targets have no `app_reviews` row and stay unbuilt (`missing_raw` > 0), or an unexpected error with a traceback; `2` argparse, nothing ran. A second `--apply` reports `updated: 0`. Not part of the DAG |
 | `assign_dept.py` | Department assignment step only; `--date YYYY-MM-DD` for one day, `--backfill` for the explicit full sweep, `--assigner rule\|llm`, `--limit` |
 | `eval_assignment.py` | Scores rows already in `reviews_assigned` against a human-labeled CSV; assigns nothing itself. `--labels`, `--json` |
 | `preprocess_reviews.py` | Deprecated preprocess step; `run_preprocess` now warns and returns failure |
@@ -52,22 +53,26 @@ long-running service yet, so `command=` is empty and `./scripts/start.sh` exits 
   `--store playstore`), `load_reviews.py`, `cleanse_reviews.py`, and `assign_dept.py` by path —
   renaming or moving a script, or renaming the `--store` values, breaks the DAG.
 - Dictionary paths are defined once, as `SYNONYMS_PATH` / `PROFANITY_PATH` in
-  `src/processing/cleanse.py:24-28`. `cleanse_reviews.py` imports them and uses `_PROJECT_ROOT`
+  `src/processing/cleanse.py`. `cleanse_reviews.py` imports them and uses `_PROJECT_ROOT`
   only to put the repo on `sys.path`. Add a new dictionary path there as well, so the script and
   the pipeline cleanse step cannot diverge.
 
 ### Testing Requirements
 Most scripts have no dedicated tests; their coverage comes from the step layer
 (`tests/unit/test_pipeline_steps.py`, `tests/unit/test_cli_parsing.py`, `tests/unit/test_cleanse.py`,
-`tests/integration/test_cleanse_integration.py`) and from `tests/unit/test_bootstrap_db.py`,
-`tests/integration/test_bootstrap_db_integration.py` and `tests/unit/test_local_dev_setup.py` for
-the bootstrap path. Scripts that decide something themselves have a `test_<script>_cli.py` under
+`tests/integration/test_cleanse_integration.py`, which also runs `cleanse_reviews.py`'s `main()` on a
+database below revision `20261215_0004`: exit 1, an `alembic upgrade head` error, nothing written)
+and from `tests/unit/test_bootstrap_db.py`, `tests/integration/test_bootstrap_db_integration.py` and
+`tests/unit/test_local_dev_setup.py` for the bootstrap path. Scripts that decide something themselves have a `test_<script>_cli.py` under
 `tests/unit/` (plus a `_integration` half under `tests/integration/` when `main()` needs the test
 database) that loads the file by path: `tests/unit/test_assign_dept_cli.py`,
 `tests/unit/test_eval_assignment_cli.py`, `tests/unit/test_backfill_app_version_cli.py` with
 `tests/integration/test_backfill_app_version_cli_integration.py`, which run `main()` (against the
 test database and a local RSS server in the integration half) for exit codes 0/1/2/3 and the
-`--platform` mapping, and `tests/unit/test_crawl_reviews_cli.py` with
+`--platform` mapping, `tests/unit/test_backfill_silver_text_cli.py` (bad arguments exit 2) with
+`tests/integration/test_backfill_silver_text_cli_integration.py` (dry-run writes nothing, `--apply`
+rebuilds unbuilt and older-version rows in batches, a second `--apply` updates 0, exit 1 for targets
+without raw text, the newest `app_reviews` row wins), and `tests/unit/test_crawl_reviews_cli.py` with
 `tests/integration/test_crawl_reviews_cli_integration.py`, which run `main()` the same way for exit
 codes 0/1/2 and the `--store` default, and `tests/unit/test_check_play_contract_cli.py`, which runs `main()` against the
 local Play server and a raw-socket one for exit codes 0/1/2/3 and checks that no review text, user
@@ -87,7 +92,7 @@ from src.pipeline.steps import run_x  # noqa: E402
 ## Dependencies
 
 ### Internal
-`src.pipeline.steps`, `src.pipeline.cli`, `src.processing.cleanse`, `src.bootstrap_db`,
+`src.pipeline.steps`, `src.pipeline.cli`, `src.processing.cleanse`, `src.processing.silver_backfill`, `src.bootstrap_db`,
 `src.crawlers.app_version_backfill`, `src.crawlers.play_contract_check`, `src.gold.llm_roles`,
 `src.gold.action_analyzer` and `src.gold.dept_assigner` (the prompts `llm_smoke.py` reuses), `config/dictionaries/`.
 

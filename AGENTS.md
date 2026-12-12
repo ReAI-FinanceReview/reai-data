@@ -109,8 +109,9 @@ pytest), and a fourth collects all of `tests/unit` so that guard covers every un
   not exceptions, and `run_steps` stops at the first non-success step.
 - Review lifecycle is tracked by `review_master_index.processing_status`:
   `RAW → CLEANED → ANALYZED`, with `FAILED` + `retry_count < 3` eligible for retry. `SKIPPED`
-  is terminal: Gold could not analyze the review (reason in `error_message`, see
-  `docs/pipeline-failure-policy.md`), so it is never retried and never reaches the marts.
+  is terminal: Gold could not analyze the review, or the cleanse step found its text empty
+  (`skip:empty`; reason in `error_message`, see `docs/pipeline-failure-policy.md`), so it is never
+  retried and never reaches the marts.
 
 ## Dependencies
 
@@ -123,6 +124,8 @@ boundary is documented in `docs/backend-datamart-contract.md`.
 (OCI Object Storage, instance principal), `pyarrow` + `pandas` (Parquet), `pydantic` (schema validation), `openai`
 (embeddings/LLM), `konlpy` + `flashtext` + `emoji` (Korean text processing),
 `requests` (crawling; the Play reviews client is in-house, `src/crawlers/playstore_reviews.py`),
+`kiwipiepy` (Kiwi nouns for the Silver redesign, `src/processing/morph.py`; its model package
+`kiwipiepy-model` is an 87.9 MB sdist that every fresh `uv sync` downloads and builds),
 `uuid6`, `pyyaml`, `python-dotenv`.
 
 ### Keeping These Files True

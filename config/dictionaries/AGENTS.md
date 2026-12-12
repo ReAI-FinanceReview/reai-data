@@ -12,8 +12,8 @@ model provides, so cleansing output quality is directly tied to their contents.
 
 | File | Description |
 |------|-------------|
-| `synonyms.json` | Flat JSON map of surface form → canonical form, mostly banking-app brand variants (`"신한 슈퍼 SOL": "신한슈퍼솔"`). Wired in as `SYNONYMS_PATH` by `src/processing/cleanse.py:27` |
-| `profanity.json` | JSON map of term → tag, or term → `{"category": tag, "match": mode}` for a term that needs a word boundary (#92); tags are `[PROFANITY]`, `[CONTEMPT]`, `[STRONG_NEG]`, `[THREAT]`. Wired in as `PROFANITY_PATH` by `src/processing/cleanse.py:28` |
+| `synonyms.json` | Flat JSON map of surface form → canonical form, mostly banking-app brand variants (`"신한 슈퍼 SOL": "신한슈퍼솔"`). Wired in as `SYNONYMS_PATH` in `src/processing/cleanse.py`; also the default of `normalize_keyword` (`src/processing/morph.py`), which maps a Silver keyword only on an exact match |
+| `profanity.json` | JSON map of term → tag, or term → `{"category": tag, "match": mode}` for a term that needs a word boundary (#92); tags are `[PROFANITY]`, `[CONTEMPT]`, `[STRONG_NEG]`, `[THREAT]`. Wired in as `PROFANITY_PATH` in `src/processing/cleanse.py`; also the default of `build_display_text`, which masks the Silver `display_text` with the same loader |
 | `stopwords.txt` | 52 low-signal Korean tokens, one per line (the file has no trailing newline, so `wc -l` under-reports by one) (`앱`, `어플`, `하다`, …). Currently not read by any code path |
 
 ## Subdirectories
@@ -47,12 +47,18 @@ None.
   list of thousands.
 - Keep them UTF-8 without a BOM; the review corpus is Korean and encoding damage is silent.
 - Profanity tags are replacement tokens: `ReviewCleaner` substitutes the tag (the string value, or
-  the object's `category`) verbatim into `refined_text` (`src/processing/cleanse.py:164-207`), and
+  the object's `category`) verbatim into `refined_text` (`_load_profanity_rules` and
+  `_apply_profanity_rules` in `src/processing/cleanse.py`), and
   no code downstream branches on a specific tag. The one generic consumer is Gold ABSA's skip check,
   which strips every bracketed upper-case tag (regex `\[[A-Z_]+\]`, e.g. `[PROFANITY]`) before
   testing for Hangul (`_PLACEHOLDER_RE` in `src/gold/absa_analyzer.py`), so keep new tags in that
   shape: square brackets around upper-case letters and underscores only. A new tag string needs no
   code change, but it does change `refined_text` and everything built on it.
+- Both files also feed the Silver texts (S1): `profanity.json` the `display_text` of every review
+  (never `model_input_text`, the LLM input, which keeps profanity), `synonyms.json` the Gold v2
+  keyword normalisation (never a body text). Their output is versioned by `SILVER_VERSION` in
+  `src/processing/cleanse.py`, so an edit to either file bumps it in the same change, and
+  `scripts/backfill_silver_text.py --apply` then rebuilds the stored Silver texts.
 - Synonym canonicalization affects ABSA keyword grouping and therefore `fact_service_aspect_daily`
   rows. A mapping change is an analytics change, not just a text change. The same holds for
   profanity changes. Stored `refined_text` changes only when reviews are re-cleansed. Reviews

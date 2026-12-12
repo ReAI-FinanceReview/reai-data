@@ -203,6 +203,75 @@ def test_review_preprocessed_schema_empty_refined_text():
     assert "refined_text" in str(exc_info.value)
 
 
+def test_review_preprocessed_schema_silver_columns_default_to_not_built():
+    """Revision 20261215_0004 columns: None means not built yet, source_type defaults."""
+    from src.schemas.parquet import ReviewPreprocessedSchema
+
+    preprocessed = ReviewPreprocessedSchema(
+        review_id="123e4567-e89b-12d3-a456-426614174000",
+        platform_review_id="12345678",
+        refined_text="cleaned text",
+    )
+
+    assert (preprocessed.model_input_text, preprocessed.display_text, preprocessed.silver_version) == (
+        None, None, None
+    )
+    assert preprocessed.source_type == "APP_REVIEW"
+
+
+def test_review_preprocessed_schema_accepts_built_silver_texts_including_empty():
+    """An empty review builds '' for both texts (the DB stores them, the CHECK allows it)."""
+    from src.schemas.parquet import ReviewPreprocessedSchema
+
+    for model_input_text, display_text in (("앱 [TEL]", "앱 [TEL]"), ("", "")):
+        preprocessed = ReviewPreprocessedSchema(
+            review_id="123e4567-e89b-12d3-a456-426614174000",
+            platform_review_id="12345678",
+            model_input_text=model_input_text,
+            display_text=display_text,
+            silver_version="1",
+        )
+        assert (preprocessed.model_input_text, preprocessed.display_text) == (
+            model_input_text, display_text
+        )
+
+
+@pytest.mark.parametrize(
+    "silver",
+    [
+        {"model_input_text": "text"},
+        {"model_input_text": "text", "display_text": "text"},
+        {"model_input_text": "text", "silver_version": "1"},
+        {"display_text": "text", "silver_version": "1"},
+        {"silver_version": "1"},
+    ],
+)
+def test_review_preprocessed_schema_rejects_half_built_silver(silver):
+    """Mirrors ck_reviews_preprocessed_silver_all_or_none."""
+    from src.schemas.parquet import ReviewPreprocessedSchema
+
+    with pytest.raises(ValidationError, match="all set or all None"):
+        ReviewPreprocessedSchema(
+            review_id="123e4567-e89b-12d3-a456-426614174000",
+            platform_review_id="12345678",
+            **silver,
+        )
+
+
+def test_review_preprocessed_schema_rejects_unknown_source_type():
+    """Mirrors ck_reviews_preprocessed_source_type."""
+    from src.schemas.parquet import ReviewPreprocessedSchema
+
+    with pytest.raises(ValidationError) as exc_info:
+        ReviewPreprocessedSchema(
+            review_id="123e4567-e89b-12d3-a456-426614174000",
+            platform_review_id="12345678",
+            source_type="SURVEY",
+        )
+
+    assert "source_type" in str(exc_info.value)
+
+
 def test_app_review_schema_model_dump():
     """Test AppReviewSchema serialization to dict."""
     from src.schemas.parquet import AppReviewSchema

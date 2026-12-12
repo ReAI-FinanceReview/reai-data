@@ -42,6 +42,7 @@ def main():
         profanity_path=PROFANITY_PATH,
     )
     try:
+        pipeline.require_schema()
         result = pipeline.run(target_date=target_date)
         logger.info(
             f"Pipeline complete: processed={result['processed']}, "

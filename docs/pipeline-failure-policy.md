@@ -79,6 +79,10 @@ nothing to analyze: retrying them returns the same result every time (issue #94)
 - no aspects and no action analysis are written, so the row never reaches the marts,
   same as `FAILED`
 
+The cleanse step records `skip:empty` too, for a Bronze review whose text is
+empty or whitespace only (see Cleanse Failure Handling); such a review never
+reaches Gold.
+
 `SKIPPED` rows are therefore neither dead letters nor unresolved work:
 `fetch_review_dead_letters()` ignores them, and `post_aggregate_validate`'s
 `review_state` check reports them as `skipped_count` without failing.
@@ -186,8 +190,45 @@ substitute the reason being re-opened.
 
 ## Cleanse Failure Handling
 
-The Bronze-to-Silver cleanse pipeline treats empty review text as `skipped`.
-That is not a failure.
+The Bronze-to-Silver cleanse pipeline marks a review whose text is empty or
+whitespace only as `SKIPPED` with `error_message = "skip:empty"` (the
+`src/gold/skip.py` convention) and leaves `retry_count` unchanged. That is not a
+failure. Its Silver row is still written, with `model_input_text = ''`,
+`display_text = ''`, `silver_version` set and `refined_text` NULL, so the review
+has a Silver row like every other one. Before the Silver redesign (S1) such a
+review stayed `RAW`. Like the `CLEANED` promotion, the change applies only to
+`RAW` rows and to `FAILED` rows whose `error_message` starts with
+`Cleanse failed:`.
+
+Before it writes anything, the cleanse step (`run_cleanse` and
+`scripts/cleanse_reviews.py`) checks that the database is at Alembic revision
+`20261215_0004` or later; otherwise it stops with an error naming
+`alembic upgrade head` (runbook: `docs/silver-dual-text-runbook.md`).
+
+Before it writes any app group, the cleanse step looks up the `review_id` of
+every Bronze row of the date in `review_master_index`, in one query. Since
+revision `20261215_0004`, `reviews_preprocessed.review_id` references
+`review_master_index`, so a row whose `review_id` is not there (an orphan) cannot
+be written, and it is not dropped silently either. An app group holding an
+orphan is not written at all: no Silver Parquet, no `reviews_preprocessed` row,
+and its loaded reviews keep their status. Every other app group is written as
+usual. The step then fails with a `LookupError` naming up to 20 orphan rows
+across all apps (`app_id`, `platform_review_id`, `review_id`, then "and N
+more"), so in the DAG `gold_analyze` and the tasks after it do not run for that
+date.
+
+The likely cause is a load batch that failed. The crawler uploads the day's
+Bronze object and registers it as a `PENDING` `ingestion_batch` before anything
+is loaded (`BaseCrawler.save_daily_batch`). When loading a batch raises,
+`BatchLoader.load_pending_batches` records it as `FAILED`, or `DEAD_LETTER` once
+`max_retries` is reached (`BatchLoader._mark_batch_failed`), and moves on
+without raising, so the load step (`run_load`, `scripts/load_reviews.py`) still
+reports success while that batch's reviews have no `review_master_index` row.
+To recover, load that batch (the load step retries `FAILED` batches below
+`max_retries`; a `DEAD_LETTER` one needs the data owner), or quarantine it so its
+Bronze object is no longer in that date's partition, and then rerun the cleanse
+for that date. The rerun writes the groups written the first time again with the
+same rows.
 
 If cleansing a specific review row raises an exception, the pipeline records the
 failure in `review_master_index` and continues with the remaining rows:

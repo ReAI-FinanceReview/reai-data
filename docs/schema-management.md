@@ -51,7 +51,7 @@ A revision that needs steps around `alembic upgrade` (a read-only pre-check, a b
 
 | Revision | Runbook |
 |---|---|
-| (none yet) | |
+| `20261215_0004` (Silver dual text, keys, `source_type`; S1) | `docs/silver-dual-text-runbook.md`: read-only pre-check, W1 `alembic upgrade head`, W2 `scripts/backfill_silver_text.py`, rollback |
 
 Empty databases can be created through Alembic with:
 

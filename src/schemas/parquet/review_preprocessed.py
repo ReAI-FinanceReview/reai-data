@@ -4,10 +4,10 @@ This schema validates preprocessed review data stored in Parquet files on NAS.
 Corresponds to the reviews_preprocessed table structure in schema_v4.sql.
 """
 
-from typing import Optional
+from typing import Literal, Optional
 from datetime import datetime
 
-from pydantic import BaseModel, Field, field_validator, ConfigDict
+from pydantic import BaseModel, Field, field_validator, model_validator, ConfigDict
 
 from .base import utc_now
 
@@ -28,6 +28,10 @@ class ReviewPreprocessedSchema(BaseModel):
         review_id: Foreign key to review_master_index (UUID v7)
         platform_review_id: Original platform review ID (for tracking)
         refined_text: Cleaned and normalized review text
+        model_input_text: LLM input text, raw text with Unicode normalization and PII masking only
+        display_text: model_input_text with profanity masked, for display
+        silver_version: Version of the builders that made model_input_text and display_text
+        source_type: Origin of the text; 'APP_REVIEW' is the only value
         created_at: When preprocessing was performed
         updated_at: Last update timestamp
 
@@ -50,6 +54,23 @@ class ReviewPreprocessedSchema(BaseModel):
     refined_text: Optional[str] = Field(
         None,
         description="Cleaned and normalized review text"
+    )
+    # Revision 20261215_0004: '' is a built text (an empty review), None means not built yet.
+    model_input_text: Optional[str] = Field(
+        None,
+        description="LLM input text: Unicode normalization and PII masking only"
+    )
+    display_text: Optional[str] = Field(
+        None,
+        description="model_input_text with profanity masked"
+    )
+    silver_version: Optional[str] = Field(
+        None,
+        description="Version of the builders that made model_input_text and display_text"
+    )
+    source_type: Literal['APP_REVIEW'] = Field(
+        'APP_REVIEW',
+        description="Origin of the text"
     )
     created_at: datetime = Field(
         default_factory=utc_now,
@@ -98,6 +119,26 @@ class ReviewPreprocessedSchema(BaseModel):
         if v is not None and not v.strip():
             raise ValueError("refined_text cannot be empty string (use None instead)")
         return v
+
+    @model_validator(mode='after')
+    def validate_silver_built_together(self) -> 'ReviewPreprocessedSchema':
+        """Mirror the all-or-none CHECK of revision 20261215_0004.
+
+        model_input_text, display_text and silver_version are built together, so they are
+        either all None or all set.
+
+        Raises:
+            ValueError: If only some of the three are set
+        """
+        built = [
+            value is not None
+            for value in (self.model_input_text, self.display_text, self.silver_version)
+        ]
+        if any(built) and not all(built):
+            raise ValueError(
+                "model_input_text, display_text and silver_version must be all set or all None"
+            )
+        return self
 
     model_config = ConfigDict(
         # Allow arbitrary types for datetime

@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-11T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-12T00:00:00Z -->
 
 # src/schemas
 
@@ -8,7 +8,8 @@ Pydantic validation layer for Parquet payloads on OCI Object Storage/NAS. Only B
 the crawlers build `AppReviewSchema` records before writing (`_build_parquet_records` in
 `src/crawlers/appstore_crawler.py` and `src/crawlers/playstore_crawler.py`) and the loader re-validates them on read
 (`src/loaders/batch_loader.py:127`). Silver is written straight from dicts
-(`src/processing/cleanse.py:269`) and no production code uses `ReviewPreprocessedSchema`.
+(`pa.Table.from_pylist` in `write_silver_parquet`, `src/processing/cleanse.py`) and no production
+code uses `ReviewPreprocessedSchema`.
 
 ## Key Files
 
