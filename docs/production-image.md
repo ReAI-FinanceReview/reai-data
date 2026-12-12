@@ -20,8 +20,9 @@ this repository yet.
 | The DAG | `${AIRFLOW_HOME}/dags/financial_review_pipeline.py` | Copied into Airflow's DAG folder, so a DAG and the scripts it calls always come from one image |
 | Writable folders | `/opt/reai-data/logs`, `/opt/reai-data/data` | Owned by `airflow`, group 0, group-writable. Tasks `cd $PROJECT_ROOT`; the logger writes `logs/crawler/info.log` and `logs/error/error.log` there (`config/logging_config.yml`), and the crawler creates its output folders under `data/` (`output.base_directory` in `config/crawler_config.yml`) |
 
-The pinned uv is bind-mounted at `/opt/uv/uv` only into the step that builds the venv, so no
-layer of this image adds it, and that step calls it by this path. The base image ships its own uv
+The pinned uv is bind-mounted at `UV_BIN` (`/opt/uv/uv`) only into the step that builds the
+venv, so no layer of this image adds it (the built image has no `/opt/uv`), and that step calls it
+by this path. The base image ships its own uv
 for Airflow in `/home/airflow/.local/bin`, which comes first on `PATH`, so a bare `uv` would run
 that one and the `UV_IMAGE` pin would have no effect; `.venv/pyvenv.cfg` records the uv that
 built the venv (see Checking an image).
@@ -29,8 +30,10 @@ built the venv (see Checking an image).
 The build context is an allowlist (`.dockerignore`): only the paths above are re-included, so
 `.env`, `.git`, `.venv`, `tests/`, `docs/`, `data/` and `logs/` never reach the builder, and
 nothing reads `.env` at build time. A re-included folder still brings any untracked file inside
-it, except `.env`, `.env.*`, `*.pem`, `*.key` and `*credential*`, which are excluded everywhere.
-Build from a clean checkout, as Building shows.
+it, except `.env*` (`.envrc` included), `*.pem`, `*.key` and `*credential*`, which are excluded
+everywhere; no run-time module or config file may carry such a name, or it would vanish from the
+image (`tests/unit/test_production_image.py` checks). Build from a clean export of the commit, as
+Building shows.
 
 ### Environment the image sets
 
@@ -79,9 +82,13 @@ stay out of the image:
 
 ```bash
 context=$(mktemp -d)
-git archive HEAD | tar -x -C "$context"
+git -C "$(git rev-parse --show-toplevel)" archive HEAD | tar -x -C "$context"
 docker build -t reai-data:<tag> "$context"
+rm -rf -- "$context"
 ```
+
+`git archive` run in a subfolder exports only that subfolder, so the command names the repository
+root. The export is a copy of the sources; the last line removes it.
 
 Do not pipe the archive straight into `docker build -t reai-data:<tag> -`: Docker does not apply
 `.dockerignore` to a tar context read from stdin (seen with Docker 29.6, where the `AGENTS.md`

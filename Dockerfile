@@ -1,8 +1,9 @@
 # Production image of the reai-data pipeline (issue #148): the official Airflow image with the
 # project in a virtualenv of its own. Build and checks: docs/production-image.md.
 #
-# Every version pin is one of these ARGs. The python3.X suffix of AIRFLOW_IMAGE must match
-# .python-version; tests/unit/test_production_image.py checks the pins and the build context.
+# The two images are pinned by these ARGs. The python3.X suffix of AIRFLOW_IMAGE must match
+# .python-version; tests/unit/test_production_image.py checks the pins and the build context. The
+# JRE is not pinned: it is the base image's Debian default (docs/production-image.md).
 ARG AIRFLOW_IMAGE=apache/airflow:3.4.1-python3.12
 ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.13.14
 
@@ -14,6 +15,8 @@ FROM ${AIRFLOW_IMAGE}
 # The base image's own interpreter (the base of Airflow's venv in /home/airflow/.local). The
 # project venv is built on it, so Airflow and the project run the same Python 3.12.
 ARG PROJECT_PYTHON=/usr/python/bin/python3.12
+# Where the pinned uv is mounted for the venv build: outside PATH, see below.
+ARG UV_BIN=/opt/uv/uv
 
 USER root
 
@@ -39,7 +42,7 @@ ENV PYTHON_BIN=${PROJECT_ROOT}/.venv/bin/python
 # looks at it. UV_NO_CACHE puts the downloads in a temporary folder, and the tmpfs on /tmp keeps
 # that folder and uv's lock files out of the layer.
 COPY pyproject.toml uv.lock ${PROJECT_ROOT}/
-RUN --mount=from=uv,source=/uv,target=/opt/uv/uv \
+RUN --mount=from=uv,source=/uv,target=${UV_BIN} \
     --mount=type=tmpfs,target=/tmp \
     cd "${PROJECT_ROOT}" \
     && env -u VIRTUAL_ENV \
@@ -48,7 +51,7 @@ RUN --mount=from=uv,source=/uv,target=/opt/uv/uv \
         UV_COMPILE_BYTECODE=1 \
         UV_LINK_MODE=copy \
         UV_NO_CACHE=1 \
-        /opt/uv/uv sync --locked --no-dev --no-install-project
+        "${UV_BIN}" sync --locked --no-dev --no-install-project
 
 # Run-time code only. .dockerignore keeps everything else, and any .env, out of the context.
 COPY alembic.ini ${PROJECT_ROOT}/

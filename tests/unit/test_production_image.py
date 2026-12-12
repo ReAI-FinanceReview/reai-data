@@ -3,6 +3,7 @@
 These tests read `Dockerfile` and `.dockerignore` as text, so they need neither Docker nor a
 network. Building the image and the checks inside it are in docs/production-image.md.
 """
+import fnmatch
 import re
 from pathlib import Path
 
@@ -14,7 +15,9 @@ DOCKERIGNORE = ROOT / ".dockerignore"
 # Never in the build context: secrets, git data, local environments, tests, docs, data and logs.
 NEVER_IN_CONTEXT = (".env", ".git", ".venv", "tests", "docs", "data", "logs")
 # Must win inside the re-included folders too, so they come after the last re-include.
-EXCLUDED_EVERYWHERE = ("**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*credential*")
+EXCLUDED_EVERYWHERE = ("**/.env*", "**/*.pem", "**/*.key", "**/*credential*")
+# Files the image runs or reads; an exclusion above that matched one would drop it silently.
+RUNTIME_SUFFIXES = (".py", ".yml", ".yaml", ".ini")
 UV_MOUNT = re.compile(r"--mount=from=uv,source=/uv,target=(\S+)")
 ARG_LINE = re.compile(r"^ARG (\w+)=(\S+)$", re.MULTILINE)
 ENV_LINE = re.compile(r"^ENV (\w+)=", re.MULTILINE)
@@ -78,16 +81,52 @@ def test_base_and_uv_images_are_pinned_through_args():
     assert froms == ["${UV_IMAGE}", "${AIRFLOW_IMAGE}"], "every image comes from a pinned ARG"
 
 
+def _resolve(text: str, args: dict[str, str]) -> str:
+    return re.sub(r"\$\{(\w+)\}", lambda m: args.get(m.group(1), m.group(0)), text)
+
+
+def _uv_calls(run: str) -> list[str]:
+    words = (w.strip('"') for w in run.split() if not w.startswith("--"))
+    return [w for w in words if w in ("uv", "uvx") or w.endswith(("/uv", "/uvx"))]
+
+
 def test_venv_is_built_by_the_pinned_uv_from_the_lock():
     """The base image has its own uv first on PATH, so the mounted one is called by its path."""
-    runs = [i for i in _instructions() if i.startswith("RUN ") and UV_MOUNT.search(i)]
-    assert len(runs) == 1, "exactly one RUN mounts the uv binary from the UV_IMAGE stage"
-    run = runs[0]
+    args = _dockerfile_args()
+    runs = [_resolve(i, args) for i in _instructions() if i.startswith("RUN ")]
+    mounting = [r for r in runs if UV_MOUNT.search(r)]
+    assert len(mounting) == 1, "exactly one RUN mounts the uv binary from the UV_IMAGE stage"
+    run = mounting[0]
     target = UV_MOUNT.search(run).group(1)
-    calls = [w for w in run.split() if not w.startswith("--") and (w == "uv" or w.endswith("/uv"))]
 
-    assert calls == [target], f"call uv only as {target}, the mount target: {calls}"
-    assert f"{target} sync --locked " in run, "sync with --locked so a stale lock fails the build"
+    assert target.startswith("/"), f"the mount target must be an absolute path: {target}"
+    assert _uv_calls(run) == [target], f"call uv only as {target}, the mount target"
+    assert re.search(rf'"?{re.escape(target)}"? sync --locked ', run), (
+        "sync with --locked so a stale lock fails the build"
+    )
+    others = {c for r in runs if r is not run for c in _uv_calls(r)}
+    assert not others, f"no other RUN may call uv; it would be the base image's: {others}"
+
+
+def test_exclusions_never_drop_a_file_the_image_runs():
+    """The everywhere-exclusions match by name, so a module named like one would vanish."""
+    globs = [p.removeprefix("**/") for p in EXCLUDED_EVERYWHERE]
+    folders = [p[1:].rstrip("/") for p in _ignore_patterns() if p.startswith("!")]
+    runtime = [
+        f
+        for folder in folders
+        if (ROOT / folder).is_dir()
+        for f in (ROOT / folder).rglob("*")
+        if f.is_file() and "__pycache__" not in f.parts and f.suffix in RUNTIME_SUFFIXES
+    ]
+    dropped = [
+        str(f.relative_to(ROOT))
+        for f in runtime
+        if any(fnmatch.fnmatchcase(f.name, g) for g in globs)
+    ]
+
+    assert runtime, "the re-included folders hold the run-time code"
+    assert not dropped, f"these would be left out of the image: {dropped}"
 
 
 def test_project_venv_uses_the_python_of_python_version():

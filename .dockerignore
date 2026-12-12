@@ -2,7 +2,7 @@
 # left out, then only what the Dockerfile copies comes back. .env, .git, .venv, tests/, docs/,
 # data/ and logs/ therefore never reach the builder. The last matching line wins, so the
 # exclusions after the re-includes apply inside them too. A re-included folder still brings any
-# untracked file in it; build from a clean checkout (docs/production-image.md).
+# untracked file in it; build from a clean export of the commit (docs/production-image.md).
 *
 !pyproject.toml
 !uv.lock
@@ -13,8 +13,7 @@
 !scripts/
 !src/
 
-**/.env
-**/.env.*
+**/.env*
 **/*.pem
 **/*.key
 **/*credential*
