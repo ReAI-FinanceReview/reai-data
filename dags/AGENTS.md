@@ -65,20 +65,29 @@ None.
   `python -m src.pipeline.cli --steps post_aggregate_validate --target-date {{ ds }}`.
 - `schedule=CronDataIntervalTimetable("@daily", timezone="UTC")` is deliberate. Airflow 3 reads a
   bare `"@daily"` as `CronTriggerTimetable` (`[scheduler] create_cron_data_intervals` defaults to
-  `False`), whose `{{ ds }}` is the day the run starts. Every date-scoped task here takes `{{ ds }}`
-  as the previous UTC day, the start of the interval that just closed (the cleanse's own default,
-  `date.today() - 1` in `src/pipeline/steps.py`, is the same day). So the DAG passes the interval
-  timetable as an instance, which that setting does not change. The run at 2026-12-13 00:00 UTC
+  `False`), whose `{{ ds }}` is the day the run starts. On Airflow 2 a scheduled run's `ds` was
+  the previous UTC day, the start of the interval that just closed, and the date-scoped tasks were
+  written for that value: the cleanse reads it as a Bronze partition date (the crawler writes the
+  partition of its own UTC run day), Gold analysis and department assignment as a
+  `review_created_at` day. To keep the value, the DAG passes the interval timetable as an instance,
+  which that setting does not change. The run at 2026-12-13 00:00 UTC
   gets `ds` 2026-12-12; a bare `"@daily"` would give 2026-12-13 (checked on Airflow 3.4.1 through
   the serialized DAG's timetable). A move of the reporting day to KST belongs to the Silver/Gold
   redesign (#171), not to this file.
 - `{{ ds }}` exists only when the run has a `logical_date`. A manual run without one
-  (`airflow dags trigger` without `-l`, or the REST API without `logical_date`) gets
-  `logical_date=None`, and every date-scoped task fails to render
-  (`jinja2.exceptions.UndefinedError: 'ds' is undefined`). A manual run for day D is
-  `airflow dags trigger financial_review_etl_pipeline -l <D>T00:00:00+00:00`, which gives `ds` D.
-  A day that already has a run cannot get a second run with the same logical date (the trigger
-  fails on a unique constraint); clear the failed tasks of that run instead.
+  (`airflow dags trigger` without `-l`, the UI form with its logical date cleared, or the REST API
+  with `"logical_date": null`; leaving the field out is a 422) gets `logical_date=None`. Its crawls
+  and `load_reviews` still run for real, `cleanse_reviews` fails to render
+  (`jinja2.exceptions.UndefinedError: 'ds' is undefined`) and the later tasks end
+  `upstream_failed`. The UI's Trigger form fills the logical date with the current time, which
+  gives `ds` today, so set it to `<D>T00:00:00+00:00` yourself.
+- A manual run is only for a closed UTC day D (before today) that has no run, for example one the
+  scheduler skipped: `airflow dags trigger financial_review_etl_pipeline -l <D>T00:00:00+00:00`
+  gives `ds` D. A run on the logical date of a day that is still open takes that day's place: the
+  scheduler finds it and skips its own run ("run already exists; skipping dagrun creation"), so
+  the day is processed only up to the trigger time. A day that already has a run cannot get a
+  second one with the same logical date (the trigger fails on the unique constraint
+  `dag_run_dag_id_logical_date_key`); clear the failed tasks of that run instead.
 - `gold_aggregate` intentionally aggregates a **single** logical date (`target_date='{{ ds }}'`).
   Range backfill (`run_aggregate(start_date=..., end_date=...)`) is a manual repair tool only —
   see `docs/superpowers/specs/2026-04-18-aggregate-range-backfill-design.md`.
@@ -110,7 +119,8 @@ to every date-scoped task; each bash command starts with
 `src.pipeline.steps`, `src.pipeline.cli`.
 
 ### External
-`apache-airflow` 3.x and `apache-airflow-providers-standard` (both in the production image's
-Airflow environment, not in `pyproject.toml`).
+`apache-airflow` 3.2 or later (`airflow.sdk` exports `CronDataIntervalTimetable` from 3.2.0; the
+image pins 3.4.1) and `apache-airflow-providers-standard`, both in the production image's Airflow
+environment, not in `pyproject.toml`.
 
 <!-- MANUAL: hand-maintained; keep this marker as the last line and add notes to their section (root AGENTS.md) -->

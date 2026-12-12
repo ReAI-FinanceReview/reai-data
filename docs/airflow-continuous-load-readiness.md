@@ -55,12 +55,19 @@ exit 1이다.
 PYTHONPATH=. uv run python scripts/crawl_reviews.py --store appstore
 ```
 
-Airflow 3에서 수동 실행은 logical date를 줘야 한다. 주지 않으면 `logical_date`가 없어 `{{ ds }}`를 쓰는
-task가 렌더 단계에서 실패한다(`'ds' is undefined`). 아래 명령의 `ds`는 2026-12-12다.
+Airflow 3에서 수동 실행은 아직 실행이 없는 지난 날(UTC 기준 오늘보다 앞)에만 쓰고, logical date를 직접 준다.
+아래 명령의 `ds`는 `YYYY-MM-DD`다.
 
 ```bash
-airflow dags trigger financial_review_etl_pipeline -l 2026-12-12T00:00:00+00:00
+airflow dags trigger financial_review_etl_pipeline -l YYYY-MM-DDT00:00:00+00:00
 ```
+
+- logical date를 주지 않으면 `logical_date`가 없다. 크롤과 적재는 실제로 돌고, `cleanse_reviews`가 렌더
+  단계에서 실패하며(`'ds' is undefined`), 뒤 task는 `upstream_failed`가 된다.
+- UI의 Trigger 폼은 logical date를 현재 시각으로 채운다. 그대로 두면 `ds`가 오늘이 되므로
+  `YYYY-MM-DDT00:00:00+00:00`으로 바꾼다.
+- 아직 끝나지 않은 날(오늘)의 logical date로 실행하면 그 날의 정기 실행 자리를 차지한다. 스케줄러는 그 날의
+  실행을 만들지 않으므로, 그 날은 수동 실행한 시각까지만 처리된다.
 
 이미 실행이 있는 날은 같은 logical date로 새 실행을 만들 수 없다. 그 실행에서 실패한 task를 clear해 다시
 돌린다.
