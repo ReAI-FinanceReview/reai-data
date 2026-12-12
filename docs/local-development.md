@@ -100,7 +100,9 @@ Schema migration commands and reference-data ownership are documented in `docs/s
 
 `scripts/bootstrap_db.py` and the test session both open with `DROP SCHEMA public CASCADE`. Before
 that statement they read `SHOW cluster_name` on the same connection and stop unless the server
-carries a reset marker (#113, `src/utils/reset_guard.py`):
+carries a reset marker (#113, `src/utils/reset_guard.py`). The test session also checks once in
+`test_db_url`, before any test gets the URL, so a test that does not drop the schema itself (one that
+calls bootstrap, or runs a pipeline step through `DATABASE_URL`) cannot reach such a server either:
 
 | Server | `cluster_name` | Bootstrap | Test session |
 |---|---|---|---|

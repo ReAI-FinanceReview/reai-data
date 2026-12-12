@@ -1,4 +1,7 @@
 import logging
+import os
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -240,10 +243,34 @@ def _cluster_name(test_db_engine) -> str:
         return conn.execute(text("SHOW cluster_name")).scalar_one()
 
 
+# Bootstrap never creates this table, so after a refused bootstrap it is still there, and after a
+# bootstrap that dropped the schema it is gone.
+SENTINEL_TABLE = "public.reset_guard_sentinel"
+
+
+def _create_sentinel(test_db_engine) -> None:
+    with test_db_engine.begin() as conn:
+        conn.execute(text(f"CREATE TABLE {SENTINEL_TABLE} (id integer)"))
+
+
+def _sentinel_survived(test_db_engine) -> bool:
+    with test_db_engine.connect() as conn:
+        return conn.execute(text(f"SELECT to_regclass('{SENTINEL_TABLE}')")).scalar_one() is not None
+
+
+def _drop_sentinel_or_reset(test_db_engine) -> None:
+    """Remove the sentinel, or, if a broken guard dropped the schema, restore the session schema."""
+    if _sentinel_survived(test_db_engine):
+        with test_db_engine.begin() as conn:
+            conn.execute(text(f"DROP TABLE {SENTINEL_TABLE}"))
+    else:
+        _reset_schema(test_db_engine)
+
+
 @pytest.mark.requires_db
 def test_the_test_database_is_started_with_the_test_marker(test_db_schema, test_db_engine):
     """docker-compose.test.yml and the CI service start PostgreSQL with this name; a test server
-    without it never got this far, because test_db_schema refuses to drop its schema."""
+    without it never got this far, because test_db_url refuses it."""
     assert _cluster_name(test_db_engine) == TEST_CLUSTER_NAME
 
 
@@ -287,3 +314,47 @@ def test_bootstrap_refuses_before_dropping_anything(
             dropped = conn.execute(text("SELECT to_regclass('public.review_master_index')")).scalar_one() is None
         if dropped:  # a broken guard must not take the rest of the session with it
             _reset_schema(test_db_engine)
+
+
+# A child pytest session whose list leaves out reai-test, so this reai-test server stands in for a
+# server the session must not touch. The list is narrowed before pytest imports conftest.py.
+CHILD_SESSION_WITHOUT_TEST_NAME = (
+    "import sys, pytest\n"
+    "from src.utils import reset_guard\n"
+    "reset_guard.TEST_CLUSTER_NAMES = frozenset({reset_guard.DEV_CLUSTER_NAME})\n"
+    "sys.exit(pytest.main(sys.argv[1:]))\n"
+)
+CHILD_SESSION_TIMEOUT_SECONDS = 300
+
+
+@pytest.mark.requires_db
+def test_a_session_stops_a_test_without_test_db_schema_before_it_drops_anything(
+    test_db_schema, test_db_engine, test_db_url
+):
+    """The explicit-URL bootstrap test takes no test_db_schema and calls bootstrap, whose list
+    allows reai-dev. In a session that does not allow the server, test_db_url must stop it before
+    bootstrap drops the schema."""
+    bootstrap_test = (
+        f"{Path(__file__).resolve().relative_to(ROOT)}"
+        "::test_bootstrap_explicit_database_url_controls_alembic_when_env_differs"
+    )
+    _create_sentinel(test_db_engine)
+    try:
+        child = subprocess.run(
+            [
+                sys.executable, "-c", CHILD_SESSION_WITHOUT_TEST_NAME,
+                "-q", "-p", "no:cacheprovider", "-c", str(ROOT / "pyproject.toml"), "--rootdir", str(ROOT),
+                bootstrap_test,
+            ],
+            cwd=ROOT,
+            env={**os.environ, "TEST_DATABASE_URL": test_db_url},
+            capture_output=True,
+            text=True,
+            timeout=CHILD_SESSION_TIMEOUT_SECONDS,
+        )
+        output = child.stdout + child.stderr
+        assert child.returncode != 0, output
+        assert f"cluster_name is {TEST_CLUSTER_NAME!r}, not one of {[DEV_CLUSTER_NAME]}" in output, output
+        assert _sentinel_survived(test_db_engine), "the child session dropped the schema"
+    finally:
+        _drop_sentinel_or_reset(test_db_engine)
