@@ -610,10 +610,12 @@ def test_require_schema_stops_a_database_below_revision_0004(tmp_path, test_db_s
 def test_cleanse_step_refuses_an_unmigrated_database_before_writing(
     oci_dev_storage, test_db_engine, test_db_schema, test_db_url, monkeypatch
 ):
-    """run_cleanse (the DAG/CLI cleanse step) checks the revision before reading or writing anything.
+    """run_cleanse (the DAG/CLI cleanse step) checks the revision before it reads or writes any
+    object or row.
 
-    The step's own connection reads a separate schema whose alembic_version says 0003 (search_path),
-    so the shared test schema is never changed.
+    It builds ``OCIStorageClient`` first, which authenticates and reads the namespace, so the test
+    needs the dev bucket. The step's own connection reads a separate schema whose alembic_version
+    says 0003 (search_path), so the shared test schema is never changed.
     """
     from sqlalchemy import make_url, text
 
