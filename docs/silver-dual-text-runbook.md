@@ -21,8 +21,10 @@ back as a whole, leaving every row as it was.
 
 From the same release on, the cleanse step writes the new columns for every review it cleanses
 (`refined_text` is unchanged), marks a review with empty or whitespace-only text `SKIPPED` with
-`error_message = 'skip:empty'`, and fails an app group whose Bronze rows include a `review_id`
-missing from `review_master_index` (see `docs/pipeline-failure-policy.md`). Before writing, the
+`error_message = 'skip:empty'`, and handles Bronze rows whose `review_id` is missing from
+`review_master_index` by writing every other app group, leaving each app group that holds such a
+row unwritten, and then failing, so in the DAG Gold does not run for that date (likely cause, a
+failed load batch, and the remedy: `docs/pipeline-failure-policy.md`). Before writing, the
 cleanse step checks the revision: on a database below `20261215_0004` it stops with an error that
 names `alembic upgrade head` and this runbook.
 

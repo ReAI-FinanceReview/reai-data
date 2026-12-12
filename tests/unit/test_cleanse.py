@@ -876,6 +876,23 @@ def test_update_db_status_recovers_prior_cleanse_failures(tmp_path):
     mock_session.commit.assert_called_once()
 
 
+def test_orphan_rows_error_names_rows_of_every_app_up_to_the_cap():
+    """The rows are named across app groups in order, at most _ORPHANS_NAMED of them."""
+    from src.processing.cleanse import _ORPHANS_NAMED, _orphan_rows_error
+
+    orphans_by_app = {
+        'app_a': [{'platform_review_id': f'a{n}', 'review_id': f'ra{n}'} for n in range(_ORPHANS_NAMED - 1)],
+        'app_b': [{'platform_review_id': f'b{n}', 'review_id': f'rb{n}'} for n in range(3)],
+    }
+    message = str(_orphan_rows_error(orphans_by_app))
+
+    assert message.startswith(f'{_ORPHANS_NAMED + 2} Bronze rows in 2 app groups ')
+    assert 'app_id=app_a platform_review_id=a0 review_id=ra0' in message
+    assert 'app_id=app_b platform_review_id=b0 review_id=rb0' in message
+    assert 'review_id=rb1' not in message and 'review_id=rb2' not in message
+    assert message.endswith(' and 2 more')
+
+
 # ========================================
 # Silver 두 갈래 텍스트 빌더 (재설계 S1)
 # ========================================

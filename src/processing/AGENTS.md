@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-11T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-12T00:00:00Z -->
 
 # src/processing
 
@@ -61,10 +61,14 @@ None.
   moves the review to `SKIPPED` with `error_message = 'skip:empty'` (`SKIP_EMPTY_MESSAGE`, from
   `src/gold/skip.py`) under the same condition as the `CLEANED` promotion (`RAW`, or a
   `Cleanse failed:` `FAILED`). `run`'s `skipped` counts them.
-- Before an app group is written, `_raise_for_rows_missing_from_master_index` asks for the group's
-  `review_id`s that are not in `review_master_index` and raises `LookupError` naming each such row's
-  `platform_review_id` and `review_id`; nothing of that app is written (revision `20261215_0004`
-  added the foreign key, and such a row means a loader bug). Groups written before it stay written.
+- Before any app group is written, `_find_rows_missing_from_master_index` asks, in one query for
+  every grouped row, which `review_id`s are not in `review_master_index` (revision `20261215_0004`
+  added the foreign key). `run` skips every app group holding such an orphan row (no Silver
+  Parquet, no `reviews_preprocessed` row, no status change), writes every other group, and then
+  raises the `LookupError` from `_orphan_rows_error`, which names up to `_ORPHANS_NAMED` (20)
+  orphan rows across apps by `app_id`, `platform_review_id` and `review_id`. The likely cause is a
+  load batch that failed while the load step still reported success; cause and remedy are in
+  `docs/pipeline-failure-policy.md` (Cleanse Failure Handling).
 - The cleanse step entry points (`run_cleanse` in `src/pipeline/steps.py`, `scripts/cleanse_reviews.py`)
   call `require_schema()` before `run()`, so an unmigrated database stops with an error naming
   `alembic upgrade head` and `docs/silver-dual-text-runbook.md`. The check is not inside `run()`
@@ -90,8 +94,8 @@ OCI dev bucket (`oci_dev_storage`) and commits `review_master_index` rows;
 `tests/integration/test_crawl_outcome_integration.py` runs the
 same path end to end, cleansing the Bronze partition a retried crawl wrote. The Silver cases of the
 integration half (both texts in the DB and in Parquet, empty reviews `SKIPPED` and left out of the
-v1 Gold selection, the orphan row named, `require_schema` and `run_cleanse` on an unmigrated
-database) also use the test MinIO. `tests/unit/test_morph.py` runs kiwipiepy for real.
+v1 Gold selection, an app group holding an orphan row skipped and named while the others are
+written, `require_schema` and `run_cleanse` on an unmigrated database) also use the test MinIO. `tests/unit/test_morph.py` runs kiwipiepy for real.
 `tests/unit/test_backfill_silver_text_cli.py` and
 `tests/integration/test_backfill_silver_text_cli_integration.py` cover `silver_backfill.py` through
 its script.

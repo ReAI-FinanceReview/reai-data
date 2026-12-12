@@ -695,3 +695,72 @@ def test_pipeline_fails_an_app_group_holding_a_bronze_row_missing_from_the_maste
         assert statuses == {'orphan-ok': 'CLEANED', 'orphan-loaded': 'RAW'}
     finally:
         _delete_seeded(test_db_engine, [ok_app, failing_app])
+
+
+@pytest.mark.requires_db
+def test_pipeline_writes_the_app_groups_after_one_holding_an_orphan_row(
+    tmp_synonyms, tmp_profanity, oci_dev_storage, test_db_engine, test_db_schema, test_db_url, monkeypatch
+):
+    """The orphan-holding app comes first in the Bronze partition; the app after it is still written.
+
+    The orphan check runs for every app group before anything is written, so the failing group is
+    skipped whole (no Silver object, no reviews_preprocessed row, its loaded row stays RAW), the
+    clean group is written and CLEANED, and the error raised afterwards names the orphan row.
+    """
+    from datetime import datetime, timezone
+
+    from sqlalchemy import text
+
+    from src.utils.db_connector import DatabaseConnector
+    from src.utils.oci_storage_client import OCIStorageClient
+
+    monkeypatch.setenv('DATABASE_URL', test_db_url)
+    target_date = date(2026, 3, 13)
+    orphan_app, clean_app = uuid7(), uuid7()
+    loaded, orphan, clean_1, clean_2 = (str(uuid7()) for _ in range(4))
+    created_at = datetime(2026, 3, 13, 12, tzinfo=timezone.utc)
+    _seed_app_and_reviews(test_db_engine, orphan_app, 'first-orphan-app', [(loaded, 'first-orphan-loaded')],
+                          created_at)
+    _seed_app_and_reviews(test_db_engine, clean_app, 'first-orphan-clean-app',
+                          [(clean_1, 'first-orphan-clean-1'), (clean_2, 'first-orphan-clean-2')], created_at)
+    storage = OCIStorageClient()
+    bronze_key = _put_bronze(storage, target_date, [
+        (orphan_app, loaded, 'first-orphan-loaded', '로그인 오류'),
+        (orphan_app, orphan, 'first-orphan-unloaded', '이체 오류'),
+        (clean_app, clean_1, 'first-orphan-clean-1', '잘 되네요'),
+        (clean_app, clean_2, 'first-orphan-clean-2', '빠르고 편해요'),
+    ])
+    try:
+        pipeline = ReviewCleaningPipeline(
+            storage=storage, db_connector=DatabaseConnector(),
+            synonyms_path=tmp_synonyms, profanity_path=tmp_profanity,
+        )
+        with pytest.raises(LookupError) as exc_info:
+            pipeline.run(target_date=target_date)
+
+        message = str(exc_info.value)
+        assert f'app_id={orphan_app} platform_review_id=first-orphan-unloaded review_id={orphan}' in message
+        assert message.startswith('1 Bronze rows in 1 app groups ')
+        assert str(clean_app) not in message and loaded not in message
+        clean_key = f'silver/reviews/app_id={clean_app}/dt={target_date.isoformat()}/refined.parquet'
+        keys = set(oci_dev_storage.keys()) - {bronze_key}
+        assert keys == {clean_key}
+        assert sorted(row['review_id'] for row in storage.get_parquet(clean_key).to_pylist()) == sorted(
+            [clean_1, clean_2]
+        )
+        with test_db_engine.connect() as conn:
+            written = set(conn.execute(
+                text("SELECT platform_review_id FROM reviews_preprocessed "
+                     "WHERE platform_review_id LIKE 'first-orphan-%'")
+            ).scalars())
+            statuses = dict(conn.execute(
+                text("SELECT platform_review_id, processing_status::text FROM review_master_index "
+                     "WHERE app_id = ANY(:ids)"),
+                {'ids': [orphan_app, clean_app]},
+            ).all())
+        assert written == {'first-orphan-clean-1', 'first-orphan-clean-2'}
+        assert statuses == {
+            'first-orphan-loaded': 'RAW', 'first-orphan-clean-1': 'CLEANED', 'first-orphan-clean-2': 'CLEANED',
+        }
+    finally:
+        _delete_seeded(test_db_engine, [orphan_app, clean_app])

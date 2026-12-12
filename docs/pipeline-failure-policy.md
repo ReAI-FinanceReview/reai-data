@@ -205,12 +205,30 @@ Before it writes anything, the cleanse step (`run_cleanse` and
 `20261215_0004` or later; otherwise it stops with an error naming
 `alembic upgrade head` (runbook: `docs/silver-dual-text-runbook.md`).
 
-A Bronze row whose `review_id` is not in `review_master_index` fails its app
-group before any of that app's rows are written, with an error that names the
-row's `platform_review_id` and `review_id`. Since revision `20261215_0004`,
-`reviews_preprocessed.review_id` references `review_master_index`, and such a
-row means the loader went wrong, so it is not dropped silently. App groups
-written before it stay written.
+Before it writes any app group, the cleanse step looks up the `review_id` of
+every Bronze row of the date in `review_master_index`, in one query. Since
+revision `20261215_0004`, `reviews_preprocessed.review_id` references
+`review_master_index`, so a row whose `review_id` is not there (an orphan) cannot
+be written, and it is not dropped silently either. An app group holding an
+orphan is not written at all: no Silver Parquet, no `reviews_preprocessed` row,
+and its loaded reviews keep their status. Every other app group is written as
+usual. The step then fails with a `LookupError` naming up to 20 orphan rows
+across all apps (`app_id`, `platform_review_id`, `review_id`, then "and N
+more"), so in the DAG `gold_analyze` and the tasks after it do not run for that
+date.
+
+The likely cause is a load batch that failed. The crawler uploads the day's
+Bronze object and registers it as a `PENDING` `ingestion_batch` before anything
+is loaded (`BaseCrawler.save_daily_batch`). When loading a batch raises,
+`BatchLoader.load_pending_batches` records it as `FAILED`, or `DEAD_LETTER` once
+`max_retries` is reached (`BatchLoader._mark_batch_failed`), and moves on
+without raising, so the load step (`run_load`, `scripts/load_reviews.py`) still
+reports success while that batch's reviews have no `review_master_index` row.
+To recover, load that batch (the load step retries `FAILED` batches below
+`max_retries`; a `DEAD_LETTER` one needs the data owner), or quarantine it so its
+Bronze object is no longer in that date's partition, and then rerun the cleanse
+for that date. The rerun writes the groups written the first time again with the
+same rows.
 
 If cleansing a specific review row raises an exception, the pipeline records the
 failure in `review_master_index` and continues with the remaining rows:

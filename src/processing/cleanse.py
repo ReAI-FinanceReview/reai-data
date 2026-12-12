@@ -324,6 +324,22 @@ SKIP_EMPTY_MESSAGE = AnalysisSkipped(SKIP_EMPTY).error_message
 _ORPHANS_NAMED = 20
 
 
+def _orphan_rows_error(orphans_by_app: Dict[str, List[Dict[str, Any]]]) -> LookupError:
+    """앱마다 모은 고아 행을 _ORPHANS_NAMED 개까지 밝히는 오류. 나머지는 개수만 적는다."""
+    orphans = [(app_id, record) for app_id, records in orphans_by_app.items() for record in records]
+    named = ', '.join(
+        f"app_id={app_id} platform_review_id={record['platform_review_id']} "
+        f"review_id={record['review_id']}"
+        for app_id, record in orphans[:_ORPHANS_NAMED]
+    )
+    more = f" and {len(orphans) - _ORPHANS_NAMED} more" if len(orphans) > _ORPHANS_NAMED else ''
+    return LookupError(
+        f"{len(orphans)} Bronze rows in {len(orphans_by_app)} app groups have a review_id that is "
+        f"not in review_master_index, so reviews_preprocessed cannot reference it; those app groups "
+        f"were not written, the others were: {named}{more}"
+    )
+
+
 def _parse_review_id(value: Any) -> UUID | None:
     """Bronze 행의 review_id 를 UUID 값으로 읽는다. 비었거나 UUID 가 아니면 None 이다."""
     if not value:
@@ -378,8 +394,9 @@ class ReviewCleaningPipeline:
 
         리뷰마다 v1 의 refined_text 와 Silver 두 갈래 텍스트(model_input_text, display_text)를
         함께 쓴다. 텍스트가 비었거나 공백뿐인 리뷰는 '' 텍스트의 Silver 행을 쓰고 SKIPPED
-        (skip:empty) 로 남긴다. review_master_index 에 없는 review_id 가 있으면 그 앱 묶음은
-        쓰기 전에 실패한다.
+        (skip:empty) 로 남긴다. 쓰기 전에 모든 앱 묶음의 review_id 를 한 번에 review_master_index 에서
+        찾는다. 없는 id(고아 행)를 가진 앱 묶음은 하나도 쓰지 않고(Silver Parquet, reviews_preprocessed,
+        상태 모두 그대로), 나머지 앱 묶음은 쓴 뒤 모든 앱의 고아 행을 밝히는 LookupError 를 낸다.
 
         Returns:
             dict: {'processed': int, 'skipped': int, 'duplicates_dropped': int,
@@ -444,8 +461,10 @@ class ReviewCleaningPipeline:
                 review_ids_by_app[app_id].append(review_id)
                 processed += 1
 
+        orphans_by_app = self._find_rows_missing_from_master_index(groups)
         for app_id, records in groups.items():
-            self._raise_for_rows_missing_from_master_index(app_id, records)
+            if app_id in orphans_by_app:
+                continue  # 고아 행이 있는 앱 묶음은 아무것도 쓰지 않고, 다 쓴 뒤 실패로 알린다
             write_silver_parquet(self.storage, app_id, target_date, records)
             logger.info(f"  Wrote {len(records)} rows → Silver (app_id={app_id})")
             self._update_db_status(
@@ -453,6 +472,8 @@ class ReviewCleaningPipeline:
                 preprocessed_records=records,
                 skipped_review_ids=empty_review_ids_by_app[app_id],
             )
+        if orphans_by_app:
+            raise _orphan_rows_error(orphans_by_app)
 
         elapsed = round(time.time() - start, 2)
         logger.info(
@@ -530,21 +551,24 @@ class ReviewCleaningPipeline:
         )
         return kept_rows, dropped
 
-    def _raise_for_rows_missing_from_master_index(
+    def _find_rows_missing_from_master_index(
         self,
-        app_id: str,
-        records: List[Dict[str, Any]],
-    ) -> None:
-        """review_master_index 에 없는 review_id 의 Bronze 행이 있으면 그 행들을 밝혀 실패한다.
+        groups: Dict[str, List[Dict[str, Any]]],
+    ) -> Dict[str, List[Dict[str, Any]]]:
+        """review_master_index 에 없는 review_id 의 Bronze 행을 앱마다 돌려준다(없는 앱은 빠진다).
 
         reviews_preprocessed.review_id 는 review_master_index 를 참조한다(리비전 20261215_0004).
-        그런 고아 행은 적재기 버그의 신호이므로 조용히 버리지 않는다. FK 오류는 어느 행인지
-        말하지 않으므로, Silver Parquet 와 DB 에 쓰기 전에 없는 id 를 직접 묻고
-        platform_review_id 와 review_id 를 오류에 적는다. 같은 앱의 다른 행도 쓰지 않는다.
+        그런 고아 행은 적재되지 않은 배치의 신호이므로 조용히 버리지 않는다. FK 오류는 어느 행인지
+        말하지 않으므로, 쓰기 전에 모든 앱 묶음의 id 를 한 번에 물어 run() 이 그 앱 묶음을 건너뛰고
+        _orphan_rows_error 로 행을 밝히게 한다.
         """
         from sqlalchemy import text as sql_text
 
-        review_ids = [str(UUID(str(record['review_id']))) for record in records]
+        if not groups:
+            return {}
+        review_ids = [
+            str(UUID(str(record['review_id']))) for records in groups.values() for record in records
+        ]
         session = self.db.get_session()
         try:
             missing = {
@@ -560,20 +584,11 @@ class ReviewCleaningPipeline:
             }
         finally:
             session.close()
-        if not missing:
-            return
-        orphans = [
-            record for record, review_id in zip(records, review_ids) if review_id in missing
-        ]
-        named = ', '.join(
-            f"platform_review_id={record['platform_review_id']} review_id={record['review_id']}"
-            for record in orphans[:_ORPHANS_NAMED]
-        )
-        more = f" and {len(orphans) - _ORPHANS_NAMED} more" if len(orphans) > _ORPHANS_NAMED else ''
-        raise LookupError(
-            f"{len(orphans)} Bronze rows of app_id={app_id} have a review_id that is not in "
-            f"review_master_index, so reviews_preprocessed cannot reference it: {named}{more}"
-        )
+        orphans_by_app = {
+            app_id: [record for record in records if str(UUID(str(record['review_id']))) in missing]
+            for app_id, records in groups.items()
+        }
+        return {app_id: orphans for app_id, orphans in orphans_by_app.items() if orphans}
 
     def _mark_review_failed(self, review_id: str, error_message: str) -> None:
         """Record a row-level cleanse failure in ReviewMasterIndex.
