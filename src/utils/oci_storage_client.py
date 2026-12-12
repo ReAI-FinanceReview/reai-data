@@ -17,6 +17,10 @@ _UNSET = object()
 # names where the next page starts. Tests lower it so that a few objects span several pages.
 LIST_PAGE_SIZE: int = 1000
 
+# Object name prefix that the dev bucket's lifecycle rule deletes after one day
+# (docs/oci-object-storage.md). Tests and the dev smoke run write only under a prefix starting with it.
+DEV_TEST_PREFIX: str = 'reai-test-'
+
 
 class OCIStorageClient:
     """OCI Object Storage 클라이언트. 인증은 instance principal 하나뿐이다.
@@ -27,10 +31,10 @@ class OCIStorageClient:
 
     설정 우선순위:
         1. 생성자 파라미터
-        2. OCI_BUCKET(필수), OCI_OBJECT_PREFIX(선택, 모든 키 앞에 붙는 prefix. 시험 격리용)
+        2. OCI_BUCKET(필수), OCI_OBJECT_PREFIX(선택, 모든 키 앞에 붙는 prefix. 시험 격리용. 비어 있지 않으면 '/' 로 끝나야 함)
 
     재시도는 SDK 기본값을 따른다: 이 클래스가 부르는 Object Storage 작업은 재시도 전략을 주지
-    않으면 `oci.retry.DEFAULT_RETRY_STRATEGY`(최대 8회, 합계 600초, 연결 오류·409·429·5xx)를 쓴다.
+    않으면 `oci.retry.DEFAULT_RETRY_STRATEGY`(최대 8회, 합계 600초. 연결 오류와 타임아웃, 409 IncorrectState·LockConflict, 429, 501 을 뺀 5xx)를 쓴다.
     """
 
     def __init__(
@@ -43,6 +47,10 @@ class OCIStorageClient:
             raise ValueError("OCI_BUCKET must be set or bucket must be provided")
         raw_prefix = os.environ.get('OCI_OBJECT_PREFIX') if object_prefix is _UNSET else object_prefix
         self.object_prefix = raw_prefix or ''
+        if self.object_prefix and not self.object_prefix.endswith('/'):
+            # Without the slash the prefix runs into the key ('xbronze/...'), and a prefix 'a' would
+            # also list what was written under 'ab'.
+            raise ValueError(f"OCI_OBJECT_PREFIX must end with '/': {self.object_prefix!r}")
 
         signer = oci.auth.signers.InstancePrincipalsSecurityTokenSigner()
         config = {'region': signer.region, 'tenancy': signer.tenancy_id}
@@ -96,6 +104,7 @@ class OCIStorageClient:
         """
         buf = io.BytesIO()
         pq.write_table(table, buf, compression='snappy')
-        # bytes, not the stream: the SDK's retries resend the body, and bytes can be sent again.
+        # The whole file as bytes: every retry the SDK makes sends the same body, so the overwrite
+        # stays idempotent.
         self._client.put_object(self.namespace, self.bucket, self._object_name(key), buf.getvalue())
         logger.info(f"Uploaded {table.num_rows} rows to '{key}'")

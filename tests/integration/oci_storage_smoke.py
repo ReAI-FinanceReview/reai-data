@@ -119,7 +119,7 @@ def main(argv=None) -> int:
               f"production bucket is versioned, and it needs --expect-version-delete-denied", file=sys.stderr)
         return EXIT_REFUSED
 
-    prefix = f"{'reai-smoke' if args.expect_version_delete_denied else 'reai-test'}-{uuid7().hex}/"
+    prefix = f"{'reai-smoke-' if args.expect_version_delete_denied else oci_storage_client.DEV_TEST_PREFIX}{uuid7().hex}/"
     print(f"bucket {args.bucket} (versioning {versioning}), prefix {prefix}")
     storage = OCIStorageClient(bucket=args.bucket, object_prefix=prefix)
     try:

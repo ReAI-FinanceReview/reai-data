@@ -1317,6 +1317,19 @@ class OCIDevStorage:
         return [name.removeprefix(self.prefix) for name in self.object_names()]
 
 
+@pytest.fixture(autouse=True)
+def _no_app_object_storage(monkeypatch):
+    """Run every test with the app settings ``OCI_BUCKET`` and ``OCI_OBJECT_PREFIX`` set empty.
+
+    ``DatabaseConnector`` loads ``.env`` without overriding keys that are already set, so the empty
+    values stay: an app bucket from ``.env`` or the shell never reaches a test, and an
+    ``OCIStorageClient()`` built outside ``oci_dev_storage`` raises ``ValueError`` before any
+    request. ``oci_dev_storage`` sets both again for its test.
+    """
+    monkeypatch.setenv('OCI_BUCKET', '')
+    monkeypatch.setenv('OCI_OBJECT_PREFIX', '')
+
+
 @pytest.fixture
 def oci_dev_storage(monkeypatch) -> Iterator[OCIDevStorage]:
     """The OCI dev bucket named by ``TEST_OCI_BUCKET``, under a prefix of this test's own.
@@ -1338,6 +1351,8 @@ def oci_dev_storage(monkeypatch) -> Iterator[OCIDevStorage]:
         )
     import oci
 
+    from src.utils.oci_storage_client import DEV_TEST_PREFIX
+
     try:
         signer = oci.auth.signers.InstancePrincipalsSecurityTokenSigner()
         client = oci.object_storage.ObjectStorageClient(
@@ -1352,7 +1367,7 @@ def oci_dev_storage(monkeypatch) -> Iterator[OCIDevStorage]:
             f'refusing bucket {bucket}: its versioning is {versioning!r}, not '
             f'{oci.object_storage.models.Bucket.VERSIONING_DISABLED!r}; tests write only to the dev bucket'
         )
-    storage = OCIDevStorage(client, namespace, bucket, f'reai-test-{uuid7().hex}/')
+    storage = OCIDevStorage(client, namespace, bucket, f'{DEV_TEST_PREFIX}{uuid7().hex}/')
     monkeypatch.setenv('OCI_BUCKET', bucket)
     monkeypatch.setenv('OCI_OBJECT_PREFIX', storage.prefix)
     yield storage

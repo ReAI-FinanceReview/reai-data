@@ -11,7 +11,7 @@ Tests that use the database fixtures run against a **real PostgreSQL** database 
 SQLite fallback, and the schema is initialized from `sql/schema_v4.sql` so pgvector, enums,
 partitions, and constraints are all exercised. Many unit tests do replace collaborators with
 `MagicMock` (DB sessions in `unit/test_gold_orchestrator.py`, the storage client in
-`unit/test_cleanse.py` and `unit/test_cli_parsing.py`), so a passing mock-based test says nothing
+`unit/test_cleanse.py`, `unit/test_cli_parsing.py` and `integration/test_cleanse_integration.py`), so a passing mock-based test says nothing
 about the real database. The storage client itself is tested only against the OCI dev bucket. The `mock_appstore_api` HTTP stub fixture in
 `conftest.py` is unused.
 
@@ -90,7 +90,9 @@ names the other. Within a folder the modules stay flat: one `test_<module>.py` p
   keeps tests off production. Never set `TEST_OCI_BUCKET` to the production bucket. The fixture
   exports `OCI_BUCKET` and `OCI_OBJECT_PREFIX=reai-test-<uuid>/` for the code under test and deletes
   every object under that prefix afterwards; the dev bucket's lifecycle rule removes what a killed
-  run leaves. The metadata service (169.254.169.254) is out of reach inside the Claude Code sandbox,
+  run leaves. Every other test runs with `OCI_BUCKET` and `OCI_OBJECT_PREFIX` set empty (the autouse
+  `_no_app_object_storage` in `conftest.py`), so an app setting from `.env`, which `DatabaseConnector`
+  loads, or from the shell never reaches a test. The metadata service (169.254.169.254) is out of reach inside the Claude Code sandbox,
   so run these tests outside it; a timeout there is not an authentication failure.
   `integration/oci_storage_smoke.py` is the manual smoke check, not a test (see
   `docs/oci-object-storage.md`).

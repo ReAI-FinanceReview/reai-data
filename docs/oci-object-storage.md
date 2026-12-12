@@ -27,7 +27,7 @@ and the cleanse step (`src/processing/cleanse.py`) call its four methods:
 The namespace is not a setting: the client reads it with `GetNamespace`, which needs no policy
 and so also confirms that authentication works. No `retry_strategy` is passed, so the SDK's default
 retry strategy applies to every call (up to 8 attempts within 600 seconds, on connection errors,
-timeouts, HTTP 409, 429 and 5xx other than 501).
+timeouts, HTTP 409 IncorrectState and LockConflict, 429 and 5xx other than 501).
 
 ## Authentication: instance principal
 
@@ -100,6 +100,10 @@ The `oci_dev_storage` fixture in `tests/conftest.py` gives a test the dev bucket
   versions) fails the test before anything is written.
 - It exports `OCI_BUCKET` and `OCI_OBJECT_PREFIX=reai-test-<uuid>/`, a prefix of the test's own, and
   deletes every object under that prefix afterwards.
+- Every other test runs with `OCI_BUCKET` and `OCI_OBJECT_PREFIX` set empty (an autouse fixture in
+  `tests/conftest.py`). `DatabaseConnector` loads `.env` without overriding set keys, so an app
+  `OCI_BUCKET` from `.env` or the shell never reaches a test, and a client built without the
+  fixture raises `ValueError` before any request.
 
 Every test that uses the fixture lives in `tests/integration/`; the guard in
 `tests/unit/conftest.py` stops a unit run that collects one. The client's own tests are in

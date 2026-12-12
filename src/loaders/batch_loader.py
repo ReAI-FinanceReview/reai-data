@@ -5,7 +5,6 @@ Parquet 파일을 읽고 ReviewMasterIndex에 적재합니다.
 """
 
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Dict, Optional, Set
 from uuid import UUID
 
@@ -348,7 +347,3 @@ class BatchLoader:
                 platform_type=platform_type
             ).all()
         )
-
-
-def _is_local_storage_path(storage_path: str) -> bool:
-    return "://" not in storage_path or Path(storage_path).is_absolute()

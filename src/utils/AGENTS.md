@@ -38,12 +38,12 @@ None.
 - `OCIStorageClient` authenticates only with the VM's instance principal: there is no key file,
   config file or credential setting, and no other backend. The constructor builds the signer, which
   asks the metadata service (169.254.169.254) for a certificate, so never build a client at import
-  time or in a unit test. Without `OCI_BUCKET` (or a `bucket` argument) it raises `ValueError`
-  before any request. The instance principal reaches every bucket the VM's policy allows, the
+  time or in a unit test. Without `OCI_BUCKET` (or a `bucket` argument), or with a non-empty
+  `OCI_OBJECT_PREFIX` that does not end in `/`, it raises `ValueError` before any request. The instance principal reaches every bucket the VM's policy allows, the
   production bucket included, so point `OCI_BUCKET` at the dev bucket for anything but production.
 - The SDK's default retry strategy applies (no `retry_strategy` is passed): up to 8 attempts within
-  600 s on connection errors, timeouts, 409, 429 and 5xx other than 501. `put_parquet` sends bytes
-  so a retry can send the body again.
+  600 s on connection errors, timeouts, 409 IncorrectState and LockConflict, 429 and 5xx other than
+  501. `put_parquet` sends the whole file as bytes, so every retry sends the same body.
 - `logger.py` reads `config/logging_config.yml`, not `config/logging.yml`; the latter is an
   unreferenced duplicate.
 - The logger is a module-level singleton instantiated at import time and creates log directories as
