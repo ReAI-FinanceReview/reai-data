@@ -18,20 +18,21 @@ PYTHONPATH=. uv run alembic stamp --purge 20261212_0000
 
 ### Moving a database from the old chain
 
-For a database at `20261125_0003`, such as the shared dev database:
+For a database at `20261125_0003`, such as the shared dev database. `$TARGET_URL` names that database and `$SCRATCH_URL` an empty scratch database. Write both as libpq URLs (`postgresql://user:password@host:port/dbname`, without `+psycopg2`): `pg_dump` and `psql` accept only that form, and SQLAlchemy reads it with psycopg2 as well, so one value serves every command below. Every Alembic command names its database with `-x database_url=...` before the subcommand; without it `alembic/env.py` falls back to `DATABASE_URL` from the shell or `.env`, which may be another database.
 
-1. Check the revision (read-only): `SELECT version_num FROM alembic_version` returns `20261125_0003`. A database at `20260430_0001` or `20260813_0002` is first upgraded to `20261125_0003` from a checkout of the commit before #178 merged.
-2. Compare the structure with the base. Build a scratch database with `PYTHONPATH=. uv run alembic upgrade 20261212_0000` (`-x database_url=...` names the scratch database), then dump both and compare:
+1. Check the revision (read-only): `psql "$TARGET_URL" -c 'SELECT version_num FROM alembic_version'` returns `20261125_0003`. A database at `20260430_0001` or `20260813_0002` is first upgraded to `20261125_0003` from a checkout of the commit before #178 merged.
+2. Compare the structure with the base. Build the scratch database at the base revision, then dump both and compare:
 
    ```bash
-   pg_dump --schema-only --no-owner -d "$SCRATCH_URL" > base.sql
-   pg_dump --schema-only --no-owner -T 'srv_daily_review_list_*' -d "$TARGET_URL" > target.sql
+   PYTHONPATH=. uv run alembic -x database_url="$SCRATCH_URL" upgrade 20261212_0000
+   pg_dump --schema-only --no-owner -d "$SCRATCH_URL" | grep -v '^\\\(un\)\?restrict' > base.sql
+   pg_dump --schema-only --no-owner -T 'srv_daily_review_list_*' -d "$TARGET_URL" | grep -v '^\\\(un\)\?restrict' > target.sql
    diff base.sql target.sql
    ```
 
-   `-T 'srv_daily_review_list_*'` leaves out the daily partitions the pipeline creates at run time. `pg_dump` 17.6 and later also print a random `\restrict` line in every dump; ignore it. Expected differences: the four storage comments above, and objects the database gained outside Alembic. On the shared dev database (2026-12-12) those are the `financial_terms` table and its sequence and the comment and privileges of the `public` schema. Any other difference is drift: resolve it before stamping.
-3. Stamp, with no other migration running: `PYTHONPATH=. uv run alembic stamp --purge 20261212_0000`.
-4. Optionally bring the four comments in line with the base:
+   `-T 'srv_daily_review_list_*'` leaves out the daily partitions the pipeline creates at run time. `pg_dump` 17.6 and later print a random `\restrict` line at the top of every dump and a matching `\unrestrict` line at the end; the `grep -v` drops both. Expected differences: the four storage comments above, and objects the database gained outside Alembic. On the shared dev database (2026-12-12) those are the `financial_terms` table and its sequence and the comment and privileges of the `public` schema. Any other difference is drift: resolve it before stamping.
+3. Stamp, with no other migration running: `PYTHONPATH=. uv run alembic -x database_url="$TARGET_URL" stamp --purge 20261212_0000`.
+4. Optionally bring the four comments in line with the base, for example in `psql "$TARGET_URL"`:
 
    ```sql
    COMMENT ON TABLE app_reviews IS '리뷰 원본 데이터 (Bronze), 객체 저장소 Parquet 저장';
@@ -40,7 +41,7 @@ For a database at `20261125_0003`, such as the shared dev database:
    COMMENT ON INDEX idx_review_master_index_storage_path IS 'Tracks Orphan Parquet files when DB commit fails after the object storage write';
    ```
 
-5. Apply later revisions with `PYTHONPATH=. uv run alembic upgrade head`, following their runbooks (next section).
+5. Apply later revisions with `PYTHONPATH=. uv run alembic -x database_url="$TARGET_URL" upgrade head`, following their runbooks (next section).
 
 On the shared dev database, steps 3 to 5 write and need the user's approval first. Production is created after the squash and starts at `20261212_0000`.
 
@@ -66,7 +67,7 @@ Local development can continue using:
 PYTHONPATH=. uv run python scripts/bootstrap_db.py
 ```
 
-The bootstrap command resets the local `public` schema, applies `sql/schema_v4.sql`, loads required seed SQL, stamps revision `20261212_0000`, and applies any later Alembic revisions to `head`.
+The bootstrap command resets the local `public` schema, applies `sql/schema_v4.sql`, stamps revision `20261212_0000`, applies any later Alembic revisions to `head`, and then loads required seed SQL.
 
 ## Future schema changes
 
