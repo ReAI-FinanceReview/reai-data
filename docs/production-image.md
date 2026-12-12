@@ -1,0 +1,126 @@
+# Production image
+
+## Purpose
+
+`Dockerfile` builds the image the production Airflow 3 stack runs (issue #148): the official
+Airflow image with this pipeline in a virtualenv of its own. Airflow keeps its own Python
+environment untouched; the DAG's `BashOperator` tasks run the project's interpreter through
+`PYTHON_BIN`. This document covers what the image holds, how to build it and how to check it.
+The Compose stack that runs it is issue #151; registry pushes and CI image builds are not part of
+this repository yet.
+
+## What the image contains
+
+| Part | Where | Notes |
+|------|-------|-------|
+| Airflow | the base image, `AIRFLOW_IMAGE` (`apache/airflow:<version>-python3.12`) | Its own venv in `/home/airflow/.local` (the image's default `python`), user `airflow` (UID 50000, group 0) |
+| JRE for konlpy `Okt` | Debian's `default-jre-headless` (openjdk-21 on the base image's Debian 13) | `JAVA_HOME=/usr/lib/jvm/default-java`, the same link on every architecture. Without a JVM, ABSA drops to dictionary matching with only a log warning (`src/AGENTS.md`) |
+| Project venv | `/opt/reai-data/.venv` | `uv sync --frozen --no-dev --no-install-project` from the committed `uv.lock`, on the base image's own Python 3.12 (`PROJECT_PYTHON`), bytecode compiled. Dependencies only: the project is not a package, and tasks run with `PYTHONPATH=.` |
+| Run-time code | `/opt/reai-data`: `src/`, `scripts/`, `config/`, `alembic/`, `alembic.ini` | Root-owned. `alembic/` is there so migrations can run from the image against the database given at run time. `sql/` (only the local bootstrap reads it), `tests/` and `docs/` are not |
+| The DAG | `${AIRFLOW_HOME}/dags/financial_review_pipeline.py` | Copied into Airflow's DAG folder, so a DAG and the scripts it calls always come from one image |
+| Writable folders | `/opt/reai-data/logs`, `/opt/reai-data/data` | Owned by `airflow`, group 0, group-writable. Tasks `cd $PROJECT_ROOT`; the logger writes `logs/crawler/info.log` and `logs/error/error.log` there (`config/logging_config.yml`), and the crawler creates its output folders under `data/` (`output.base_directory` in `config/crawler_config.yml`) |
+
+uv is bind-mounted only into the step that builds the venv, so no layer of this image adds it
+(the base image ships its own uv for Airflow). The build context is an allowlist
+(`.dockerignore`): only the files above reach the builder, so `.env`, `.git`, `.venv`, `tests/`,
+`docs/`, `data/` and `logs/` never do, and nothing reads `.env` at build time.
+
+### Environment the image sets
+
+| Variable | Value | Read by |
+|----------|-------|---------|
+| `PROJECT_ROOT` | `/opt/reai-data` | `dags/financial_review_pipeline.py`: every task starts with `cd $PROJECT_ROOT` |
+| `PYTHON_BIN` | `/opt/reai-data/.venv/bin/python` | the same DAG: every task runs this interpreter |
+| `JAVA_HOME` | `/usr/lib/jvm/default-java` | JPype, which konlpy's `Okt` uses to find the JVM |
+
+All three are entries of `.env.example`; `tests/unit/test_production_image.py` fails when the
+Dockerfile sets a variable that is not.
+
+### What the Compose stack supplies at run time
+
+The image holds no secret and no deployment setting. The Compose stack (#151) gives them when it
+starts a container:
+
+- `DATABASE_URL`: the production PostgreSQL.
+- `OPENAI_API_KEY`: the Gold analyze step and the `llm` department assigner.
+- `OCI_BUCKET`: the production bucket. Authentication is the VM's instance principal, so there are
+  no key files to mount (`docs/oci-object-storage.md`).
+- Any other entry of `.env.example` whose default does not fit, for example
+  `DEPT_PRODUCTION_ASSIGNER`.
+
+If the stack mounts volumes on `logs/` or `data/`, they must stay writable by UID 50000 or
+group 0. It should not mount a folder over `${AIRFLOW_HOME}/dags`, which would hide the DAG the
+image ships.
+
+### The DAG still needs the Airflow 3 migration
+
+The DAG is written for Airflow 2. On the image's Airflow 3 it does not parse: `DAG()` rejects
+`schedule_interval` (`TypeError: DAG.__init__() got an unexpected keyword argument
+'schedule_interval'`, checked on Airflow 3.4.1). The migration is issue #147; the image only
+ships the file.
+
+## Building
+
+Every version pin is an ARG of the Dockerfile: `AIRFLOW_IMAGE`, `UV_IMAGE` and
+`PROJECT_PYTHON` (the base image's interpreter). The `pythonX.Y` suffix of `AIRFLOW_IMAGE` must
+match `.python-version`. From the repository root, on the arm64 VM:
+
+```bash
+docker build -t reai-data:<tag> .
+```
+
+To move a pin, pass it once with `--build-arg` to try it, then change the ARG default in the same
+change as any fix it needs. The base image is a multi-architecture image, so the same command
+builds for amd64 on an amd64 host.
+
+## Checking an image
+
+Run every check with `--network none`, and never give these containers a database URL, OCI
+settings, an OpenAI key or a mounted `.env`: nothing here may reach a service.
+
+```bash
+# konlpy Okt runs on the JVM
+docker run --rm --network none reai-data:<tag> bash -c \
+  'cd $PROJECT_ROOT && PYTHONPATH=. $PYTHON_BIN -c "from konlpy.tag import Okt; print(Okt().morphs(\"앱이 자꾸 튕겨요\"))"'
+
+# the step CLI and the scripts that parse arguments
+docker run --rm --network none reai-data:<tag> bash -c \
+  'cd $PROJECT_ROOT && PYTHONPATH=. $PYTHON_BIN -m src.pipeline.cli --help'
+docker run --rm --network none reai-data:<tag> bash -c \
+  'cd $PROJECT_ROOT && for s in run_pipeline assign_dept backfill_app_version bootstrap_db check_play_contract cleanse_reviews crawl_reviews eval_assignment llm_smoke; do PYTHONPATH=. $PYTHON_BIN scripts/$s.py --help >/dev/null && echo "ok $s"; done'
+
+# Airflow works and its environment stays apart from the project's
+docker run --rm --network none reai-data:<tag> bash -c \
+  'airflow version; python -c "import konlpy" 2>/dev/null && echo "konlpy leaked into Airflow" || echo "Airflow env has no konlpy"; $PYTHON_BIN -c "import sys, konlpy; print(sys.version)"'
+```
+
+Do not run `scripts/load_reviews.py`, `scripts/extract_features.py`,
+`scripts/generate_embeddings.py` or `scripts/preprocess_reviews.py` with `--help`: they have no
+argument parser, so `load_reviews.py` starts the load step, and the other three read their first
+argument as a limit. To check that they import, load them by path under a name other than
+`__main__`.
+
+`Okt().morphs(...)` printing a token list proves the JVM works. The ABSA analyzer's own path is
+`GoldABSAAnalyzer._init_okt()`; on a working image it returns an `Okt` instance and logs neither
+`konlpy not available` nor `Okt init failed`.
+
+## Size
+
+Measured on 2026-12-12 on the arm64 VM, `AIRFLOW_IMAGE=apache/airflow:3.4.1-python3.12`,
+`UV_IMAGE=ghcr.io/astral-sh/uv:0.13.14` (MB = 10^6 bytes, as Docker prints them):
+
+| Image | Disk usage (`docker image ls`) | Content size (compressed) | Unpacked layers |
+|-------|-------------------------------|---------------------------|-----------------|
+| `apache/airflow:3.4.1-python3.12`, linux/arm64 | 3.41 GB | 679 MB | 2,732.7 MB |
+| this image | 4.87 GB | 944 MB | 3,921.5 MB |
+
+The project adds 1,188.8 MB unpacked (`docker history`): the JRE layer 211.0 MB, the venv layer
+976.5 MB, the code and the lock 1.3 MB. Of the venv, the `oci` SDK is 441 MB and compiled
+bytecode 290 MB (apparent sizes). Bytecode is kept: the venv is root-owned, so without it every
+task would compile the imported modules again.
+
+The ML dependencies that made the old development venv about 5 GB were removed in #145
+(PR #158). Measured from the wheel sizes in `uv.lock` for linux/aarch64 and CPython 3.12, the
+run-time dependency set went from 113 packages and 3,037.8 MB of wheels before #145 to 59 packages
+and 159.7 MB now (the lock lists 118, then 50, now 65 external packages: the move to the OCI SDK,
+#149 and #153, added 15 net).

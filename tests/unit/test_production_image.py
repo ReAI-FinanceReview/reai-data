@@ -1,0 +1,81 @@
+"""The production image's pins and build context (issue #148).
+
+These tests read `Dockerfile` and `.dockerignore` as text, so they need neither Docker nor a
+network. Building the image and the checks inside it are in docs/production-image.md.
+"""
+import re
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+DOCKERFILE = ROOT / "Dockerfile"
+DOCKERIGNORE = ROOT / ".dockerignore"
+
+# Never in the build context: secrets, git data, local environments, tests, docs, data and logs.
+NEVER_IN_CONTEXT = (".env", ".git", ".venv", "tests", "docs", "data", "logs")
+# Must win inside the re-included folders too, so they come after the last re-include.
+EXCLUDED_EVERYWHERE = ("**/.env", "**/.env.*")
+ARG_LINE = re.compile(r"^ARG (\w+)=(\S+)$", re.MULTILINE)
+ENV_LINE = re.compile(r"^ENV (\w+)=", re.MULTILINE)
+FROM_LINE = re.compile(r"^FROM (\S+)", re.MULTILINE)
+COPY_LINE = re.compile(r"^COPY (?!--from)(.+) \S+$", re.MULTILINE)
+TEMPLATE_LINE = re.compile(r"^\s*#?\s*([A-Z][A-Z0-9_]*)=", re.MULTILINE)  # as in test_env_templates.py
+
+
+def _ignore_patterns() -> list[str]:
+    lines = (line.strip() for line in DOCKERIGNORE.read_text().splitlines())
+    return [line for line in lines if line and not line.startswith("#")]
+
+
+def _dockerfile_args() -> dict[str, str]:
+    return dict(ARG_LINE.findall(DOCKERFILE.read_text()))
+
+
+def test_dockerignore_is_an_allowlist_of_what_the_dockerfile_copies():
+    patterns = _ignore_patterns()
+    reincluded = {p[1:].rstrip("/") for p in patterns if p.startswith("!")}
+    copied = {
+        source.rstrip("/")
+        for sources in COPY_LINE.findall(DOCKERFILE.read_text())
+        for source in sources.split()
+    }
+
+    assert patterns[0] == "*", "the context must start from nothing and re-include what it needs"
+    assert reincluded == copied, "re-include exactly the paths the Dockerfile copies"
+
+
+def test_dockerignore_keeps_secrets_and_local_state_out():
+    patterns = _ignore_patterns()
+    reincluded = [p[1:].rstrip("/") for p in patterns if p.startswith("!")]
+    last_reinclude = max(i for i, p in enumerate(patterns) if p.startswith("!"))
+
+    assert not set(NEVER_IN_CONTEXT) & set(reincluded)
+    assert not [p for p in reincluded if p.startswith(".env")]
+    for pattern in EXCLUDED_EVERYWHERE:
+        assert pattern in patterns[last_reinclude + 1:], f"{pattern} must follow every re-include"
+
+
+def test_base_and_uv_images_are_pinned_through_args():
+    args = _dockerfile_args()
+    froms = FROM_LINE.findall(DOCKERFILE.read_text())
+
+    assert re.fullmatch(r"apache/airflow:\d+\.\d+\.\d+-python\d+\.\d+", args["AIRFLOW_IMAGE"])
+    assert re.fullmatch(r"ghcr\.io/astral-sh/uv:\d+\.\d+\.\d+", args["UV_IMAGE"])
+    assert froms == ["${UV_IMAGE}", "${AIRFLOW_IMAGE}"], "every image comes from a pinned ARG"
+
+
+def test_project_venv_uses_the_python_of_python_version():
+    pinned = (ROOT / ".python-version").read_text().strip()
+    args = _dockerfile_args()
+
+    assert args["AIRFLOW_IMAGE"].endswith(f"-python{pinned}")
+    assert args["PROJECT_PYTHON"].endswith(f"/python{pinned}")
+
+
+def test_image_environment_is_documented_in_env_example():
+    """The image sets what the DAG and JPype read; each name is an `.env.example` entry."""
+    documented = set(TEMPLATE_LINE.findall((ROOT / ".env.example").read_text()))
+    image_env = set(ENV_LINE.findall(DOCKERFILE.read_text()))
+
+    assert {"PROJECT_ROOT", "PYTHON_BIN", "JAVA_HOME"} <= image_env
+    assert image_env <= documented

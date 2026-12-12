@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-10T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-12T00:00:00Z -->
 
 # dags
 
@@ -52,7 +52,10 @@ None.
   exit successfully — a persistent failure would report green.
 - All tasks are `BashOperator`s built from `PROJECT_ROOT` and `PYTHON_BIN` environment variables
   (defaults: the DAG file's parent-of-parent, and `${PROJECT_ROOT}/.venv/bin/python`). Keep paths
-  derived from those variables — no absolute paths.
+  derived from those variables — no absolute paths. The production image (`../Dockerfile`) sets
+  both and copies this file into Airflow's DAG folder, where the default would be wrong, so the
+  DAG relies on the variables there. On the image's Airflow 3 the file does not parse yet
+  (`schedule_interval`); the migration is issue #147 (`../docs/production-image.md`).
 - `gold_analyze` and `gold_aggregate` inline `python -c` calls into `src.pipeline.steps` and map
   `RunResult.status` to the exit code; `post_aggregate_validate` uses
   `python -m src.pipeline.cli --steps post_aggregate_validate --target-date {{ ds }}`.

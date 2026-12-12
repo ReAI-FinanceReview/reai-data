@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-11T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-12T00:00:00Z -->
 
 # docs
 
@@ -19,6 +19,7 @@ of the delivery contract.
 | `schema-management.md` | Alembic baseline strategy, migration workflow, reference-data ownership, pre-merge checklist |
 | `pipeline-failure-policy.md` | Where failures are recorded per stage in schema v4 (batch DLQ vs review-level FAILED) |
 | `oci-object-storage.md` | OCI Object Storage: `OCIStorageClient` and its settings, instance-principal authentication, the dev and production buckets and their policy, the security boundary, the `oci_dev_storage` tests and the manual smoke check. Public repository: no OCID or namespace |
+| `production-image.md` | The production image (`Dockerfile`, #148): what it contains, the environment it sets, what the Compose stack (#151) supplies at run time, how to build and check it, measured sizes |
 
 ## Subdirectories
 
@@ -42,7 +43,7 @@ of the delivery contract.
 - When behavior changes, update the owning doc in the same change: schema → `schema-management.md`,
   DAG contract → `airflow-continuous-load-readiness.md`, mart columns →
   `backend-datamart-contract.md`, failure handling → `pipeline-failure-policy.md`, object storage →
-  `oci-object-storage.md`.
+  `oci-object-storage.md`, production image → `production-image.md`.
 - Docs here are written in English, except `airflow-continuous-load-readiness.md`, which is mixed
   Korean/English; commands are always shown rooted at the repo with
   `PYTHONPATH=. uv run …`.
