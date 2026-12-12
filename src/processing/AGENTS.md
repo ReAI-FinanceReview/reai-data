@@ -5,7 +5,7 @@
 
 ## Purpose
 Bronze → Silver cleansing (issue #14). Normalizes raw Korean review text into `refined_text` in the
-order `ReviewCleaner.clean()` applies them (`cleanse.py:253-261`): Unicode normalization, emoji
+order `ReviewCleaner.clean()` applies them: Unicode normalization, emoji
 removal, repeated-character reduction, PII masking, special-character stripping, synonym
 canonicalization, profanity tagging, whitespace collapsing. Next to it, the Silver redesign (S1)
 writes two more texts per review: `model_input_text`, the text an external LLM receives (Unicode

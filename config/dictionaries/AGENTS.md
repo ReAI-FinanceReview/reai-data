@@ -12,8 +12,8 @@ model provides, so cleansing output quality is directly tied to their contents.
 
 | File | Description |
 |------|-------------|
-| `synonyms.json` | Flat JSON map of surface form → canonical form, mostly banking-app brand variants (`"신한 슈퍼 SOL": "신한슈퍼솔"`). Wired in as `SYNONYMS_PATH` by `src/processing/cleanse.py:29`; also the default of `normalize_keyword` (`src/processing/morph.py`), which maps a Silver keyword only on an exact match |
-| `profanity.json` | JSON map of term → tag, or term → `{"category": tag, "match": mode}` for a term that needs a word boundary (#92); tags are `[PROFANITY]`, `[CONTEMPT]`, `[STRONG_NEG]`, `[THREAT]`. Wired in as `PROFANITY_PATH` by `src/processing/cleanse.py:30`; also the default of `build_display_text`, which masks the Silver `display_text` with the same loader |
+| `synonyms.json` | Flat JSON map of surface form → canonical form, mostly banking-app brand variants (`"신한 슈퍼 SOL": "신한슈퍼솔"`). Wired in as `SYNONYMS_PATH` in `src/processing/cleanse.py`; also the default of `normalize_keyword` (`src/processing/morph.py`), which maps a Silver keyword only on an exact match |
+| `profanity.json` | JSON map of term → tag, or term → `{"category": tag, "match": mode}` for a term that needs a word boundary (#92); tags are `[PROFANITY]`, `[CONTEMPT]`, `[STRONG_NEG]`, `[THREAT]`. Wired in as `PROFANITY_PATH` in `src/processing/cleanse.py`; also the default of `build_display_text`, which masks the Silver `display_text` with the same loader |
 | `stopwords.txt` | 52 low-signal Korean tokens, one per line (the file has no trailing newline, so `wc -l` under-reports by one) (`앱`, `어플`, `하다`, …). Currently not read by any code path |
 
 ## Subdirectories
@@ -47,7 +47,8 @@ None.
   list of thousands.
 - Keep them UTF-8 without a BOM; the review corpus is Korean and encoding damage is silent.
 - Profanity tags are replacement tokens: `ReviewCleaner` substitutes the tag (the string value, or
-  the object's `category`) verbatim into `refined_text` (`src/processing/cleanse.py:141-186`), and
+  the object's `category`) verbatim into `refined_text` (`_load_profanity_rules` and
+  `_apply_profanity_rules` in `src/processing/cleanse.py`), and
   no code downstream branches on a specific tag. The one generic consumer is Gold ABSA's skip check,
   which strips every bracketed upper-case tag (regex `\[[A-Z_]+\]`, e.g. `[PROFANITY]`) before
   testing for Hangul (`_PLACEHOLDER_RE` in `src/gold/absa_analyzer.py`), so keep new tags in that

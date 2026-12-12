@@ -53,7 +53,7 @@ long-running service yet, so `command=` is empty and `./scripts/start.sh` exits 
   `--store playstore`), `load_reviews.py`, `cleanse_reviews.py`, and `assign_dept.py` by path —
   renaming or moving a script, or renaming the `--store` values, breaks the DAG.
 - Dictionary paths are defined once, as `SYNONYMS_PATH` / `PROFANITY_PATH` in
-  `src/processing/cleanse.py:26-30`. `cleanse_reviews.py` imports them and uses `_PROJECT_ROOT`
+  `src/processing/cleanse.py`. `cleanse_reviews.py` imports them and uses `_PROJECT_ROOT`
   only to put the repo on `sys.path`. Add a new dictionary path there as well, so the script and
   the pipeline cleanse step cannot diverge.
 

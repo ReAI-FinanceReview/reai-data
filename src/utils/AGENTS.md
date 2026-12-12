@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-11T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-12T00:00:00Z -->
 
 # src/utils
 
@@ -32,8 +32,8 @@ None.
   `src/processing/`. Utilities depend downward only (`src/models/`, `src/schemas/`).
 - `PathResolver` resolves `config/paths.yml`, but no production code uses it — only
   `tests/unit/test_path_resolver.py`. Object keys are built at their call sites
-  (`BaseCrawler.save_daily_batch` in `src/crawlers/base_crawler.py`,
-  `src/processing/cleanse.py:279-284,303-307`) in the
+  (`BaseCrawler.save_daily_batch` in `src/crawlers/base_crawler.py`, `load_bronze_parquet` and
+  `write_silver_parquet` in `src/processing/cleanse.py`) in the
   bucket named by `OCI_BUCKET`; the crawler's Bronze key and the cleanse step's Bronze prefix must
   stay in agreement. Do not hardcode local filesystem paths such as `data/` or `/mnt/nas/...`.
 - `OCIStorageClient` authenticates only with the VM's instance principal: there is no key file,

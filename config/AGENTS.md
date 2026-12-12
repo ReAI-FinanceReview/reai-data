@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-11T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-12T00:00:00Z -->
 
 # config
 
@@ -60,7 +60,8 @@ environment variables, and `paths.yml` only references them via `${VARIABLE}` pl
 - `output.*` in `crawler_config.yml` describes the legacy CSV dump path. The production Bronze and
   Silver locations are not configured in this directory: their object keys are built in code
   (`BaseCrawler.save_daily_batch` in `src/crawlers/base_crawler.py` writes `bronze/app_reviews/...`;
-  `src/processing/cleanse.py:279-284,303-307` reads Bronze and writes `silver/reviews/...`) inside
+  `load_bronze_parquet` and `write_silver_parquet` in `src/processing/cleanse.py` read Bronze and
+  write `silver/reviews/...`) inside
   the OCI Object Storage bucket named by `OCI_BUCKET`.
 - `paths.yml` and `PathResolver` / `get_medallion_paths()` are not used by any code under `src/`,
   `scripts/`, or `dags/` — only `tests/unit/test_path_resolver.py` imports them. Adding a location to
