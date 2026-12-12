@@ -46,6 +46,18 @@ needs the user's approval and a notice to the dev database's other users first. 
 the user or the deployment owner runs the pre-check, then the upgrade at the next deploy, then the
 backfill if production already holds Silver rows; agents never run them there.
 
+Not only the cleanse needs W1. The Gold analyzers load whole `ReviewPreprocessed` rows
+(`session.get` in `GoldEmbeddingGenerator.process`, `GoldABSAAnalyzer.process` and
+`GoldActionAnalyzer._build_record`), and the model (`src/models/review_preprocessed.py`) now maps
+the new columns, so before W1 they fail with `UndefinedColumn`. Run no cleanse or Gold step on a
+database between deploying this code and W1.
+
+Run W1 and W2 with the DAG paused and no other cleanse running on that database. W1 alters
+`reviews_preprocessed` and adds a foreign key to `review_master_index`, so it waits for every
+transaction holding a lock on them, and the queries that come after it queue behind it. To make
+a held lock fail W1 fast instead (it rolls back as a whole; run it again later), give it a lock
+timeout: `PGOPTIONS='-c lock_timeout=30s' PYTHONPATH=. uv run alembic upgrade head`.
+
 ## Pre-check (read-only)
 
 Run this right before W1. It only reads; half-built rows cannot exist yet, because the revision
@@ -67,15 +79,39 @@ adds those columns.
 those rows anyway. Which rows to keep or delete is the data owner's decision (the revision never
 deletes them); after the cleanup, run the pre-check again.
 
+Then run this second read-only query. Before this release the cleanse left a review with empty or
+whitespace-only text `RAW` and wrote no `reviews_preprocessed` row for it, and W2 only rebuilds
+existing rows, so such a review stays `RAW` until its date is cleansed again:
+
+```sql
+    BEGIN READ ONLY;
+    SELECT m.storage_path, count(*) AS empty_raw_reviews
+      FROM review_master_index m
+     WHERE m.processing_status = 'RAW'
+       AND NOT EXISTS (SELECT 1 FROM reviews_preprocessed p WHERE p.review_id = m.review_id)
+       AND EXISTS (SELECT 1 FROM app_reviews a WHERE a.review_id = m.review_id
+                   AND (a.review_text IS NULL OR a.review_text ~ '^[[:space:]]*$'))
+     GROUP BY m.storage_path;
+    ROLLBACK;
+```
+
+It should return no row. Each row it returns names the Bronze object the reviews were loaded from;
+after W1, rerun the cleanse for the date in its `year=/month=/day=` path, which writes their `''`
+Silver rows and marks them `SKIPPED` (`skip:empty`).
+
 ## W2 in detail
 
 `--dry-run` counts in a read-only transaction and prints `targets` (rows whose `model_input_text`
 is NULL or whose `silver_version` differs from the code's `SILVER_VERSION`) and `missing_raw`
 (targets without an `app_reviews` row, which cannot be rebuilt). `--apply` rebuilds the targets in
 `review_id` order, committing per batch (`--batch-size`, default 500), and prints `updated`. It
-never touches `refined_text`. A second `--apply` reports `targets: 0` and `updated: 0`. Exit code
-1 means some targets had no raw text (`missing_raw` > 0); they stay NULL and need the data owner's
+never touches `refined_text`. A second `--apply` updates 0 rows (`updated: 0`) and reports
+`targets` equal to `missing_raw`: only the targets without raw text are left. Exit code 1 means
+some targets had no raw text (`missing_raw` > 0); they stay NULL and need the data owner's
 attention.
+
+The backfill updates the database only. Silver Parquet files written before keep their old columns
+until their date is cleansed again.
 
 After W2, this read-only query should return 0 (or exactly the `missing_raw` count):
 
@@ -96,4 +132,11 @@ version, because those rows are targets again.
 `PYTHONPATH=. uv run alembic downgrade 20261125_0003` removes exactly what the revision added: the
 four columns (their values are lost but can be rebuilt with W2), the two CHECKs, the primary key
 and the foreign key. Deploy code from before the change first: the new cleanse step refuses to
-run below `20261215_0004`.
+run below `20261215_0004`. Run the downgrade itself from a checkout that still has
+`alembic/versions/20261215_0004_silver_dual_text.py`: Alembic cannot resolve a revision whose file
+it does not have.
+
+The same holds for any later code rollback. `require_revision` (`src/utils/schema_guard.py`) stops
+the cleanse step and the backfill when the database is at a revision this checkout does not know,
+so the code you roll back to must keep every revision file the database has applied, or the
+database must be downgraded first to a revision that code knows.

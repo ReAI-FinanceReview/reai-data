@@ -34,6 +34,11 @@ None.
   is `PYTHONPATH=. uv run python scripts/bootstrap_db.py`.
 - New revisions must set `down_revision` to the current head and keep the single-head invariant that
   CI enforces. Use the `YYYYMMDD_NNNN` id convention.
+- A code rollback must keep every revision file the database has applied, or downgrade the database
+  first (from a checkout that still has those files) to a revision the older code knows.
+  `require_revision` (`src/utils/schema_guard.py`) stops the cleanse step and the Silver backfill
+  when the database is at a revision this checkout does not know, and Alembic cannot downgrade from
+  a revision whose file is missing (`docs/silver-dual-text-runbook.md`, "Rolling back").
 - `upgrade()` here uses `op.get_bind().connection` with a raw cursor because the baseline SQL
   contains multiple statements including PostgreSQL-specific DDL. Prefer normal `op.*` operations
   for ordinary revisions.
