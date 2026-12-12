@@ -1,4 +1,4 @@
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-11T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-12T00:00:00Z -->
 
 # reai-data
 
@@ -83,7 +83,8 @@ CI (`.github/workflows/bootstrap-db.yml`) runs only the bootstrap-focused subset
 (`tests/unit/test_ci_workflows.py tests/unit/test_bootstrap_db.py
 tests/integration/test_bootstrap_db_integration.py tests/unit/test_local_dev_setup.py
 tests/unit/test_alembic_config.py`) and, in a separate DB-free job, the AGENTS.md guard
-(`tests/unit/test_agents_docs.py`); a third DB-free job checks the lock and dependency advisories (no
+(`tests/unit/test_agents_docs.py`) and the environment-template guard
+(`tests/unit/test_env_templates.py`); a third DB-free job checks the lock and dependency advisories (no
 pytest), and a fourth collects all of `tests/unit` so that guard covers every unit module.
 
 ### Common Patterns
