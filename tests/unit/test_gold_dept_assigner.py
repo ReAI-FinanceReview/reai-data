@@ -6,13 +6,13 @@ Coverage:
 - RuleBasedAssigner: 배정/미분류/후보 없음, confidence 계산
 - dept_eval: 라벨 로드, 계층 판정, 집계
 
-The reviews_assigned UPSERT idempotency (real PostgreSQL + revision 20260813_0002) and the other
+The reviews_assigned UPSERT idempotency (real PostgreSQL + the baseline schema's UNIQUE (review_id, assigner)) and the other
 tests that need the test database are in ``tests/integration/test_gold_dept_assigner_integration.py``.
 """
 
-import importlib.util
 import json
 import logging
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -49,7 +49,7 @@ from src.gold.dept_eval import (
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG_PATH = str(ROOT / "config" / "crawler_config.yml")
-REVISION_PATH = ROOT / "alembic" / "versions" / "20260813_0002_reviews_assigned_review_id_unique.py"
+SCHEMA_SQL_PATH = ROOT / "sql" / "schema_v4.sql"
 
 
 @pytest.fixture(autouse=True)
@@ -117,12 +117,17 @@ def _make_rule_assigner(orgs, keywords_by_review, top_k=DEFAULT_TOP_K):
     return assigner, _FakeSession(orgs, keywords_by_review)
 
 
-def _load_revision_module():
-    spec = importlib.util.spec_from_file_location("_rev_20260813_0002", REVISION_PATH)
-    assert spec is not None and spec.loader is not None, f"리비전 모듈을 못 읽음: {REVISION_PATH}"
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+def _schema_assigner_default():
+    """기준 스키마가 정한 reviews_assigned.assigner 의 DB 기본값.
+
+    리비전 20260813_0002 가 더한 열이고, #178 에서 기준 스키마(sql/schema_v4.sql)에 합쳤다.
+    """
+    sql = SCHEMA_SQL_PATH.read_text()
+    table = re.search(r"CREATE TABLE reviews_assigned\s*\((.*?)\n\);", sql, re.S)
+    assert table is not None, f"reviews_assigned 정의를 못 찾음: {SCHEMA_SQL_PATH}"
+    column = re.search(r"^\s*assigner\s+TEXT\s+NOT NULL\s+DEFAULT\s+'([^']*)'", table.group(1), re.M)
+    assert column is not None, f"reviews_assigned.assigner 의 DEFAULT 를 못 찾음: {SCHEMA_SQL_PATH}"
+    return column.group(1)
 
 
 # ─────────────────────────────────────────────
@@ -480,14 +485,12 @@ class TestDuplicateLabels:
 # ─────────────────────────────────────────────
 
 class TestAssignerIdentityIsPinned:
-    """ASSIGNER 값이 마이그레이션 server_default 와 어긋나면 조용히 과거 전량이
+    """ASSIGNER 값이 기준 스키마의 assigner 기본값과 어긋나면 조용히 과거 전량이
     재처리된다. 내부 일관성만으로는 드리프트가 드러나지 않으므로 값을 고정한다."""
 
-    def test_rule_assigner_matches_migration_default(self):
-        revision = _load_revision_module()
-
+    def test_rule_assigner_matches_schema_default(self):
         assert RuleBasedAssigner.ASSIGNER == ASSIGNER_RULE
-        assert revision.DEFAULT_ASSIGNER == ASSIGNER_RULE
+        assert _schema_assigner_default() == ASSIGNER_RULE
 
     def test_migration_server_default_matches_orm_model(self):
         from src.models.review_assigned import ReviewAssigned

@@ -1,7 +1,7 @@
 """Tests for department assignment against the real test database (Issue #40)
 
 Coverage:
-- reviews_assigned UPSERT 멱등성 (실제 PostgreSQL + 리비전 20260813_0002)
+- reviews_assigned UPSERT 멱등성 (실제 PostgreSQL + 기준 스키마의 UNIQUE (review_id, assigner))
 - assign_batch, 실패 행 재시도, 두 배정기 공존, 실제 스키마의 리뷰 조인, 실행 토큰 합계
 - LLM 배정기의 dept_assign 역할 요청(샘플링 값 없음, store=false)과 로그(role, usage, cost_usd, retrieval_top_k) — 로컬
   Responses API 서버(``openai_api_server``)에 실제 HTTP 로 보낸 요청을 검사 (S0)
@@ -48,10 +48,10 @@ CONFIG_PATH = str(ROOT / "config" / "crawler_config.yml")
 
 @pytest.fixture
 def reviews_assigned_unique(test_db_session):
-    """리비전 20260813_0002 가 적용된 세션.
+    """기준 스키마의 UNIQUE (review_id, assigner) 가 있는 세션.
 
-    적용은 conftest 의 스키마 fixture 가 `alembic upgrade head` 로 수행한다
-    (schema_v4.sql 은 베이스라인 스냅샷이라 이후 리비전의 컬럼/제약이 없다).
+    제약은 conftest 의 스키마 fixture 가 적용하는 sql/schema_v4.sql 에 있다
+    (원래 리비전 20260813_0002, #178 에서 기준에 합침).
     이 fixture 는 그 사실을 이름으로 드러내기 위해 남긴다.
     """
     return test_db_session

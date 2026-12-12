@@ -1,12 +1,13 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-12T00:00:00Z -->
 
 # alembic
 
 ## Purpose
 Versioned schema migration environment. Alembic sits on top of the frozen `sql/schema_v4.sql`
-baseline: existing databases are stamped at revision `20260430_0001`, empty databases can be built
-by `alembic upgrade head`, and every later schema change is a hand-written revision.
+baseline: existing databases are stamped at the base revision `20261212_0000` (which squashed the
+original `0001`–`0003`, #178), empty databases can be built by `alembic upgrade head`, and every later
+schema change is a hand-written revision.
 
 ## Key Files
 
@@ -18,7 +19,7 @@ by `alembic upgrade head`, and every later schema change is a hand-written revis
 
 | Directory | Purpose |
 |-----------|---------|
-| `versions/` | Revision scripts, starting from the schema v4 baseline (see `versions/AGENTS.md`) |
+| `versions/` | Revision scripts, starting from the base revision `20261212_0000` (see `versions/AGENTS.md`) |
 
 ## For AI Agents
 

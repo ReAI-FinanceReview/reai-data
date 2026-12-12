@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-08T00:00:00Z -->
+<!-- Generated: 2026-08-10T08:45:46Z | Updated: 2026-12-12T00:00:00Z -->
 
 # sql
 
@@ -13,7 +13,7 @@ pipeline can run. Older schema snapshots are kept for history only.
 
 | File | Description |
 |------|-------------|
-| `schema_v4.sql` | Current baseline DDL (2026-03-05): Bronze → Silver → Gold → data mart, pgvector, partitioned `srv_daily_review_list`. Applied by `src/bootstrap_db.py`, mirrored by Alembic revision `20260430_0001` |
+| `schema_v4.sql` | Current baseline DDL (2026-03-05, frozen again on 2026-12-12 by #178 with the former revisions `20260813_0002` and `20261125_0003` folded in): Bronze → Silver → Gold → data mart, pgvector, partitioned `srv_daily_review_list`. Applied by `src/bootstrap_db.py`, mirrored by Alembic revision `20261212_0000` |
 | `app_service_data.sql` | Seed: 39 logical service masters, UUIDs `01960000-{NNNN}-7000-8000-…`. Load order 1 |
 | `apps_data.sql` | Seed: 65 physical apps (38 App Store + 27 Play Store), UUIDs `01960001-{NNNN}-…`. Load order 2 |
 | `app_metadata_data.sql` | Seed: 65 SCD Type 2 rows linking apps ↔ services with group/bank classification — 61 active, 4 closed with `valid_to` and `is_active = FALSE`. Load order 3 |
@@ -28,8 +28,11 @@ None.
 
 ### Working In This Directory
 - **Do not edit `schema_v4.sql`.** It is the frozen Alembic baseline; its byte-content is mirrored
-  in `alembic/versions/20260430_0001_schema_v4_baseline.sql`. New DDL goes into a fresh Alembic
-  revision (`docs/schema-management.md`).
+  in `alembic/versions/20261212_0000_schema_baseline.sql`. New DDL goes into a fresh Alembic
+  revision (`docs/schema-management.md`). Freezing the baseline again (a squash, like #178) needs a
+  new base revision id, is done only before the production database exists, and is a change of its
+  own with a `pg_dump --schema-only` comparison as evidence (`docs/schema-management.md`, "Future
+  schema changes").
 - The bootstrap load order is fixed in `src/bootstrap_db.py:20` (`SQL_FILE_ORDER`) because of FK
   parentage: `app_service` → `apps` → `app_metadata`. Adding a seed file means updating that tuple
   and, if the row count matters, `build_verification_queries()` (expects 39 / 65 / 61). A new

@@ -16,7 +16,7 @@ of the delivery contract.
 | `airflow-continuous-load-readiness.md` | Defines DAG success as task success **plus** the `post_aggregate_validate` DB check, and the severity policy behind it, including the per-store crawl tasks (app-level warnings vs store failures, `load_reviews` `all_done`, the `crawl_watcher` leaf) |
 | `backend-datamart-serving-readiness.md` | Runbook for the manual release proof of mart serving readiness |
 | `local-development.md` | Local stack setup: docker compose, `.env.local.example`, bootstrap, minimum ETL flow, verification queries |
-| `schema-management.md` | Alembic baseline strategy, migration workflow, reference-data ownership, pre-merge checklist |
+| `schema-management.md` | Alembic baseline strategy (base `20261212_0000`, moving a database from the old chain), per-revision runbooks, migration workflow, reference-data ownership, pre-merge checklist |
 | `pipeline-failure-policy.md` | Where failures are recorded per stage in schema v4 (batch DLQ vs review-level FAILED) |
 | `oci-object-storage.md` | OCI Object Storage: `OCIStorageClient` and its settings, instance-principal authentication, the dev and production buckets and their policy, the security boundary, the `oci_dev_storage` tests and the manual smoke check. Public repository: no OCID or namespace |
 | `production-image.md` | The production image (`Dockerfile`, #148): what it contains, the environment it sets, what the Compose stack (#151) supplies at run time, how to build and check it, measured sizes |
