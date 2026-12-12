@@ -139,24 +139,20 @@ rather than `-m "not requires_db"` for a database-free run. Two tests in
 Only tests and `docker-compose.test.yml` read these, so they are not in `.env.example`. Export them
 in the shell rather than writing them into `.env`: Compose always loads `.env`, but a pytest run
 sees it only once some code calls `load_dotenv`. `src/gold/action_analyzer.py` does so on import;
-`src/gold/aggregator.py`, `src/gold/dept_assigner.py`, `src/gold/embedding_generator.py` and
-`src/bootstrap_db.py` do so when their code runs. So a value in `.env` moves the test stack in every
-run and reaches the tests only in some. Leave a variable unset for its default. An empty value is
+`src/gold/aggregator.py`, `src/gold/dept_assigner.py`, `src/gold/embedding_generator.py`,
+`src/bootstrap_db.py` and `src/utils/db_connector.py` (every `DatabaseConnector()`) do so when
+their code runs. So a value in `.env` moves the test stack in every run and reaches the tests only in some. Leave a variable unset for its default. An empty value is
 not the default for the fixtures, although Compose's `${VAR:-default}` treats it as unset: an empty
-`TEST_POSTGRES_PORT` gives the stack port 5433 and `test_db_url` an empty port, and
-`TEST_MINIO_API_PORT` splits the same way. `tests/unit/test_env_templates.py` fails when a test reads
+`TEST_POSTGRES_PORT` gives the stack port 5433 and `test_db_url` an empty port.
+`tests/unit/test_env_templates.py` fails when a test reads
 a variable this table lacks, or when a row here is read by no test.
 
 | Variable | Default | Read by |
 |----------|---------|---------|
 | TEST_DATABASE_URL | built from `TEST_POSTGRES_PORT`: `postgresql://testuser:testpass@localhost:5433/testdb` | `test_db_url` in `conftest.py`. It must name a database used only for tests: the session drops its `public` schema |
 | TEST_POSTGRES_PORT | 5433 | `docker-compose.test.yml` (host port of `test-postgres`) and the fallback URL in `test_db_url` |
-| TEST_MINIO_API_PORT | 9002 | `docker-compose.test.yml` (host API port of `test-minio`) and the fallback endpoint in `minio_bucket` |
-| TEST_MINIO_CONSOLE_PORT | 9003 | `docker-compose.test.yml` (host console port of `test-minio`) |
-| TEST_MINIO_ENDPOINT | `http://127.0.0.1:` and `TEST_MINIO_API_PORT` | `minio_bucket` |
-| TEST_MINIO_ACCESS_KEY | `minio` | `minio_bucket`. `test-minio` itself takes its account from `MINIO_ACCESS_KEY` (default `minio`), so a `.env` holding other MinIO keys breaks the pair |
-| TEST_MINIO_SECRET_KEY | `minio123` | `minio_bucket`, paired with `MINIO_SECRET_KEY` the same way |
-| NO_PROXY | the process value | the local-server fixtures in `conftest.py` and `minio_bucket` add `127.0.0.1` and `localhost` so their requests skip a proxy |
+| TEST_OCI_BUCKET | unset: the object storage tests skip with the reason (an empty value skips too) | `oci_dev_storage` in `conftest.py`. Name the OCI dev bucket, never the production one: the fixture fails on a bucket whose versioning is not `Disabled`. It authenticates with the VM's instance principal, so run these tests outside the Claude Code sandbox (`../docs/oci-object-storage.md`) |
+| NO_PROXY | the process value | the local-server fixtures in `conftest.py` add `127.0.0.1` and `localhost` so their requests skip a proxy |
 | TZ | the process value | `new_york_time` in `unit/test_play_contract_check.py` switches it and restores it |
 
 ### Common Patterns
