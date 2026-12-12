@@ -1,5 +1,5 @@
 <!-- Parent: ../AGENTS.md -->
-<!-- Generated: 2026-12-08T00:00:00Z | Updated: 2026-12-10T00:00:00Z -->
+<!-- Generated: 2026-12-08T00:00:00Z | Updated: 2026-12-12T00:00:00Z -->
 
 # tests/unit
 
@@ -49,6 +49,7 @@ test database; the docstrings of both halves name each other.
 | `test_bootstrap_db.py` / `test_alembic_config.py` / `test_local_dev_setup.py` / `test_ci_workflows.py` | Bootstrap, migration config, compose files, and GitHub workflow contract |
 | `test_airflow_dag_validation_wiring.py` / `test_airflow_readiness_docs.py` | DAG wiring and readiness-doc contract |
 | `test_enums.py` | Central ENUM definitions |
+| `test_env_templates.py` | Environment variables are documented (issue #176): every variable production code reads (Python outside `tests/`, the non-test Compose files, `${VAR}` in `config/*.yml`) is in `.env.example` or `NOT_IN_TEMPLATE`, every variable only tests read is in the table of `../AGENTS.md`, every entry of either is read where it says, `.env.local.example` uses only names from `.env.example`, and no name has two entries. The scan follows `os` import aliases and resolves names through literals and constants in their own scope (module, class, a local assigned once, a dict of strings); any other read fails until its function is in `DYNAMIC_READS`, and an entry no read uses fails too. Synthetic files pin each resolved and each unresolved form |
 | `test_agents_docs.py` | Guards for the AGENTS.md tree: ignore rules, headers, parent links, citation line ranges, and per-directory coverage |
 
 ## For AI Agents

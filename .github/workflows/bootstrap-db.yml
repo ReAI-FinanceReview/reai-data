@@ -115,6 +115,10 @@ jobs:
       - name: Run AGENTS.md guard
         run: PYTHONPATH=. uv run pytest tests/unit/test_agents_docs.py
 
+      - name: Run environment template guard
+        # Every variable the code reads is in .env.example, tests/AGENTS.md or NOT_IN_TEMPLATE.
+        run: PYTHONPATH=. uv run pytest tests/unit/test_env_templates.py
+
   dependencies:
     # Neither check needs a database or an installed environment, so they run on their own:
     # a failure is named for the lock or the advisory, and does not wait on the Postgres service.

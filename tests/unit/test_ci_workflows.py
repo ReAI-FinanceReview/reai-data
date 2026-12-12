@@ -93,6 +93,16 @@ def test_ci_runs_the_agents_docs_guard_without_a_database():
     assert "PYTHONPATH=. uv run pytest tests/unit/test_agents_docs.py" in run_commands
 
 
+def test_ci_runs_the_env_template_guard_without_a_database():
+    # Like the AGENTS.md guard, the environment-template guard reads files only, and the code
+    # change that adds an undocumented variable is exactly the one nobody runs it for locally.
+    job = load_bootstrap_workflow()["jobs"]["agents-docs"]
+    run_commands = "\n".join(step["run"] for step in job["steps"] if "run" in step)
+
+    assert "services" not in job
+    assert "PYTHONPATH=. uv run pytest tests/unit/test_env_templates.py" in run_commands
+
+
 def test_ci_checks_unit_test_placement_without_a_service():
     # Collecting tests/unit runs the guard in tests/unit/conftest.py over every unit module; the
     # bootstrap job runs only a few of them. The guard's own tests also catch a renamed service
